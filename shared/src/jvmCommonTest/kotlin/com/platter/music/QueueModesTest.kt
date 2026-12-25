@@ -32,6 +32,7 @@ import com.platter.music.ui.resolveSwipeTransitionPhase
 import com.platter.music.ui.player.TonearmGeometry
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
+import com.platter.music.ui.player.buildQueueStripItems
 import com.platter.music.ui.player.computeEdgeAutoScrollSpeedPx
 import com.platter.music.ui.player.isTrackRowCurrent
 import com.platter.music.ui.player.resolveDragSwapTargetIndex
@@ -612,6 +613,32 @@ class QueueModesTest {
         val d2Pi = sampleOrbitalRibbonDisplacement(active, (2.0 * kotlin.math.PI).toFloat(), 0.73f, 2, 14, 0.45f)
         assertTrue("Expected positive displacement on active spectrum ($d0)", d0 > 0.05f)
         assertEquals("Expected seam-free circular continuity between 0 and 2pi", d0, d2Pi, 1e-4f)
+    }
+
+    @Test
+    fun `buildQueueStripItems includes previous tracks for left scroll without duplicates`() {
+        val base = sampleQueue().first()
+        val bigQueue = List(25) { idx -> base.copy(id = "t$idx") }
+
+        val (itemsOff, anchorOff) = buildQueueStripItems(bigQueue, currentIndex = 19, repeatMode = RepeatMode.OFF, maxSide = 60)
+        assertEquals(24, itemsOff.size)
+        assertEquals(19, anchorOff)
+        assertEquals(0, itemsOff.first().first)
+        assertEquals(18, itemsOff[18].first)
+        assertEquals(20, itemsOff[anchorOff].first)
+        assertEquals(24, itemsOff.size)
+        assertEquals(itemsOff.size, itemsOff.map { it.first }.toSet().size)
+
+        val (itemsEnd, anchorEnd) = buildQueueStripItems(bigQueue, currentIndex = 24, repeatMode = RepeatMode.OFF, maxSide = 60)
+        assertEquals(24, itemsEnd.size)
+        assertEquals(23, anchorEnd)
+        assertEquals(23, itemsEnd[anchorEnd].first)
+
+        val (itemsAll, anchorAll) = buildQueueStripItems(bigQueue.take(10), currentIndex = 2, repeatMode = RepeatMode.ALL, maxSide = 60)
+        assertEquals(9, itemsAll.size)
+        assertEquals(2, anchorAll)
+        assertEquals(listOf(0, 1, 3, 4, 5, 6, 7, 8, 9), itemsAll.map { it.first })
+        assertEquals(itemsAll.size, itemsAll.map { it.first }.toSet().size)
     }
 
     @Test

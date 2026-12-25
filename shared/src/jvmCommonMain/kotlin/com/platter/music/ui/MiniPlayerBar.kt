@@ -33,7 +33,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -177,7 +176,6 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
-import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.PlayerState
@@ -237,7 +235,6 @@ import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassBackdropSource
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
-import com.platter.music.ui.theme.resolveEffectiveDarkTheme
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart

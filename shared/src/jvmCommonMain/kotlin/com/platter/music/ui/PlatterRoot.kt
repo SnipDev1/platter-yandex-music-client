@@ -32,7 +32,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -201,7 +200,6 @@ import com.platter.music.domain.TrackDetailedAnalytics
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
-import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WavePreset
 import com.platter.music.domain.model.formatYandexCoverUrl
@@ -303,11 +301,7 @@ import com.platter.music.ui.theme.formatDurationMs
 import com.platter.music.ui.theme.lerpColorScheme
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassBackdropSource
-import com.platter.music.ui.theme.platterBaseBackground
-import com.platter.music.ui.theme.platterBaseColorScheme
 import com.platter.music.ui.theme.rememberLiquidGlassBackdrop
-import com.platter.music.ui.theme.resolveEffectiveDarkTheme
-import com.platter.music.ui.theme.resolveLiveSwipeDarkMix
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -348,45 +342,15 @@ internal fun resolveIsSearchScreenVisible(
 @Composable
 fun PlatterAppScreen(
     container: PlatterContainer,
-    onEffectiveDarkChanged: (Boolean) -> Unit = {},
 ) {
     val settings by container.preferences.settings.collectAsStateWithLifecycle()
-    val systemDark = isSystemInDarkTheme()
-    val coverIsLight by remember(container.playbackController) {
-        container.playbackController.state
-            .map { it.coverIsLight }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = null)
-    var forceDarkForHolidayRecap by remember { mutableStateOf(false) }
-    val isDarkTheme = if (forceDarkForHolidayRecap) {
-        true
-    } else {
-        resolveEffectiveDarkTheme(
-            themeMode = settings.themeMode,
-            systemDark = systemDark,
-            autoThemeFromCover = settings.autoThemeFromCover,
-            coverIsLight = coverIsLight,
-        )
-    }
-    var effectiveDark by remember { mutableStateOf(isDarkTheme) }
-    LaunchedEffect(isDarkTheme) {
-        effectiveDark = isDarkTheme
-    }
-    LaunchedEffect(effectiveDark) {
-        onEffectiveDarkChanged(effectiveDark)
-    }
 
     CompositionLocalProvider(LocalPlatformUiActions provides container.uiActions) {
         PlatterTheme(
-            darkTheme = isDarkTheme,
             useSystemDynamicColor = !settings.coverAccentEnabled,
             appLanguage = settings.appLanguage,
         ) {
-            PlatterRoot(
-                app = container,
-                onEffectiveDarkChanged = { effectiveDark = it },
-                onForceDarkRecapChanged = { forceDarkForHolidayRecap = it },
-            )
+            PlatterRoot(app = container)
         }
     }
 }
@@ -395,8 +359,6 @@ fun PlatterAppScreen(
 @Composable
 fun PlatterRoot(
     app: PlatterContainer,
-    onEffectiveDarkChanged: (Boolean) -> Unit = {},
-    onForceDarkRecapChanged: (Boolean) -> Unit = {},
 ) {
     val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
@@ -415,9 +377,6 @@ fun PlatterRoot(
     var showWaveTuner by rememberSaveable { mutableStateOf(false) }
     var showRecap by rememberSaveable { mutableStateOf(false) }
     var showHolidayRecap by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(showHolidayRecap) {
-        onForceDarkRecapChanged(showHolidayRecap)
-    }
     var preloadHolidayRecap by remember { mutableStateOf(false) }
     val blizzardProgress = remember { Animatable(0f) }
     var blizzardActive by remember { mutableStateOf(false) }
@@ -1584,7 +1543,7 @@ fun PlatterRoot(
         animationSpec = tween(450),
         label = "playerBgIntensity",
     )
-    val (targetColorScheme, effectiveIsDark) = remember(
+    val (targetColorScheme, _) = remember(
         baseColorScheme,
         baseDeckColors.isDark,
         coverPrimaryTarget,
@@ -1605,25 +1564,18 @@ fun PlatterRoot(
     }
     val nextSchemePair = rememberNeighborTrackScheme(
         coverAccentEnabled = settings.coverAccentEnabled,
-        autoThemeFromCover = settings.autoThemeFromCover,
         baseColorScheme = baseColorScheme,
-        baseIsDark = baseDeckColors.isDark,
         hasTrackBackdrop = hasTrackBackdrop,
         primaryArgb = playerState.nextCoverPrimaryArgb,
         secondaryArgb = playerState.nextCoverSecondaryArgb,
-        coverIsLight = playerState.nextCoverIsLight,
     )
     val prevSchemePair = rememberNeighborTrackScheme(
         coverAccentEnabled = settings.coverAccentEnabled,
-        autoThemeFromCover = settings.autoThemeFromCover,
         baseColorScheme = baseColorScheme,
-        baseIsDark = baseDeckColors.isDark,
         hasTrackBackdrop = hasTrackBackdrop,
         primaryArgb = playerState.prevCoverPrimaryArgb,
         secondaryArgb = playerState.prevCoverSecondaryArgb,
-        coverIsLight = playerState.prevCoverIsLight,
     )
-    val bgDarkMixAnim = remember { Animatable(if (effectiveIsDark) 1f else 0f) }
     val bgWhitenessAnim = remember { Animatable(playerState.coverWhiteness) }
     val uiPrimaryAnim = remember { ColorAnimatable(targetColorScheme.primary) }
     val uiSecondaryAnim = remember { ColorAnimatable(targetColorScheme.secondary) }
@@ -1635,7 +1587,6 @@ fun PlatterRoot(
         coverPrimaryTarget,
         coverSecondaryTarget,
         targetColorScheme,
-        effectiveIsDark,
         playerState.coverWhiteness,
         playerState.currentTrack?.id,
         swipeSnapTriggerEpoch,
@@ -1652,7 +1603,6 @@ fun PlatterRoot(
             try {
                 bgTopColorAnim.snapTo(coverPrimaryTarget)
                 bgMidColorAnim.snapTo(coverSecondaryTarget)
-                bgDarkMixAnim.snapTo(if (effectiveIsDark) 1f else 0f)
                 bgWhitenessAnim.snapTo(playerState.coverWhiteness)
                 uiPrimaryAnim.snapTo(targetColorScheme.primary)
                 uiSecondaryAnim.snapTo(targetColorScheme.secondary)
@@ -1671,7 +1621,6 @@ fun PlatterRoot(
             val colorSpec = tween<Color>(460, easing = FastOutSlowInEasing)
             launch { bgTopColorAnim.animateTo(coverPrimaryTarget, colorSpec) }
             launch { bgMidColorAnim.animateTo(coverSecondaryTarget, colorSpec) }
-            launch { bgDarkMixAnim.animateTo(if (effectiveIsDark) 1f else 0f, floatSpec) }
             launch { bgWhitenessAnim.animateTo(playerState.coverWhiteness, floatSpec) }
             launch { uiPrimaryAnim.animateTo(targetColorScheme.primary, colorSpec) }
             launch { uiSecondaryAnim.animateTo(targetColorScheme.secondary, colorSpec) }
@@ -1731,14 +1680,10 @@ fun PlatterRoot(
     }
 
     val colorScheme = displayedScheme
-    val displayedIsDark = colorScheme.background.luminance() < 0.22f
     val navGlassTint = colorScheme.primary.copy(
         alpha = if (settings.coverAccentEnabled && playerState.coverPrimaryArgb != null) 0.90f else 0.35f,
     )
-    val deckColors = deckColorsFor(displayedIsDark)
-    LaunchedEffect(effectiveIsDark) {
-        onEffectiveDarkChanged(effectiveIsDark)
-    }
+    val deckColors = deckColorsFor(true)
 
     val liveAccentEvaluator = {
         val phase = resolveSwipeTransitionPhase(
@@ -1751,35 +1696,16 @@ fun PlatterRoot(
         val rawFrac = phase.effectiveRawFrac
         val useTarget = phase.useTargetValues
         val accentFrac = if (settings.coverAccentEnabled) rawFrac else 0f
-        val curDarkMix = if (useTarget) (if (effectiveIsDark) 1f else 0f) else bgDarkMixAnim.value
         val curTop = if (useTarget) coverPrimaryTarget else bgTopColorAnim.value
         val curMid = if (useTarget) coverSecondaryTarget else bgMidColorAnim.value
         val liveTop = lerpSwipeBgColor(curTop, accentFrac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
         val liveMid = lerpSwipeBgColor(curMid, accentFrac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
-        val liveDarkMix = when {
-            rawFrac < -0.001f -> resolveLiveSwipeDarkMix(
-                currentIsDark = curDarkMix >= 0.5f,
-                neighborCoverIsLight = playerState.nextCoverIsLight,
-                autoThemeFromCover = settings.autoThemeFromCover,
-                swipeFraction = (-rawFrac).coerceIn(0f, 1f),
-                curMixOverride = curDarkMix,
-            )
-            rawFrac > 0.001f -> resolveLiveSwipeDarkMix(
-                currentIsDark = curDarkMix >= 0.5f,
-                neighborCoverIsLight = playerState.prevCoverIsLight,
-                autoThemeFromCover = settings.autoThemeFromCover,
-                swipeFraction = rawFrac.coerceIn(0f, 1f),
-                curMixOverride = curDarkMix,
-            )
-            else -> curDarkMix
-        }
-        val lightBg = if (!baseDeckColors.isDark) baseColorScheme.background else platterBaseBackground(false)
-        val darkBg = if (baseDeckColors.isDark) baseColorScheme.background else platterBaseBackground(true)
-        val liveBg = lerp(lightBg, darkBg, liveDarkMix)
+        val liveDarkMix = 1f
+        val liveBg = baseColorScheme.background
         val intensity = bgIntensityState.value
-        val topA = (0.56f + (0.66f - 0.56f) * liveDarkMix) * intensity
-        val midA = (0.36f + (0.42f - 0.36f) * liveDarkMix) * intensity
-        val lowA = (0.16f + (0.16f - 0.16f) * liveDarkMix) * intensity
+        val topA = 0.66f * intensity
+        val midA = 0.42f * intensity
+        val lowA = 0.16f * intensity
         val effectiveBackdrop = computeEffectiveBackdropColor(
             baseBackground = liveBg,
             topColor = liveTop,
@@ -5109,32 +5035,24 @@ private fun resolveTrackScheme(
 @Composable
 private fun rememberNeighborTrackScheme(
     coverAccentEnabled: Boolean,
-    autoThemeFromCover: Boolean,
     baseColorScheme: ColorScheme,
-    baseIsDark: Boolean,
     hasTrackBackdrop: Boolean,
     primaryArgb: Int?,
     secondaryArgb: Int?,
-    coverIsLight: Boolean?,
 ): Pair<ColorScheme, Boolean> = remember(
     coverAccentEnabled,
-    autoThemeFromCover,
     baseColorScheme,
-    baseIsDark,
     hasTrackBackdrop,
     primaryArgb,
     secondaryArgb,
-    coverIsLight,
 ) {
     val accent = if (coverAccentEnabled) primaryArgb?.let(::Color) else null
     val secondary = if (coverAccentEnabled) secondaryArgb?.let(::Color) else null
-    val neighborBaseDark = if (autoThemeFromCover && coverIsLight != null) !coverIsLight else baseIsDark
-    val neighborBaseScheme = if (neighborBaseDark == baseIsDark) baseColorScheme else platterBaseColorScheme(neighborBaseDark)
     resolveTrackScheme(
-        baseScheme = neighborBaseScheme,
-        baseIsDark = neighborBaseDark,
-        primaryTarget = accent ?: neighborBaseScheme.primary,
-        secondaryTarget = secondary ?: neighborBaseScheme.secondaryContainer,
+        baseScheme = baseColorScheme,
+        baseIsDark = true,
+        primaryTarget = accent ?: baseColorScheme.primary,
+        secondaryTarget = secondary ?: baseColorScheme.secondaryContainer,
         accentOverride = accent,
         secondaryOverride = secondary,
         hasTrackBackdrop = hasTrackBackdrop,
@@ -5248,9 +5166,7 @@ private fun PlatterSettingsOverlay(
                 onToggleHolidayTheme = onToggleHolidayTheme,
                 onOpenHolidayRecap = onOpenHolidayRecap,
                 onReplayHolidayBlizzard = onReplayHolidayBlizzard,
-                onSelectThemeMode = { app.preferences.setThemeMode(it) },
                 onToggleCoverAccent = { app.preferences.setCoverAccentEnabled(it) },
-                onToggleAutoThemeFromCover = { app.preferences.setAutoThemeFromCover(it) },
                 onSelectLanguage = { app.preferences.setAppLanguage(it) },
                 onToggleModerateGlass = { app.preferences.setModerateGlassEnabled(it) },
                 onSelectQuality = { app.preferences.setAudioQuality(it) },

@@ -119,12 +119,6 @@ data class WavePreset(
     val updatedAtMs: Long = 0L,
 )
 
-enum class ThemeMode(val label: String) {
-    SYSTEM("Системная"),
-    LIGHT("Светлая"),
-    DARK("Тёмная"),
-}
-
 enum class AppLanguage {
     SYSTEM,
     ENGLISH,

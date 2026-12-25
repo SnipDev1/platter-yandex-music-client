@@ -98,7 +98,9 @@ import com.platter.music.ui.components.DISC_RING_MID_FRAC
 import com.platter.music.ui.components.DISC_RING_WIDTH_FRAC
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackLivingLightAuroraCanvas
+import com.platter.music.ui.components.FallbackOrbitalSatinRimCanvas
 import com.platter.music.ui.components.LIVING_LIGHT_AURORA_AGSL_SHADER
+import com.platter.music.ui.components.SATIN_DUAL_RIM_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_DISC_REFRACT_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_SPINDLE_AGSL_SHADER
@@ -245,6 +247,7 @@ internal object DesktopShaderCache {
     val vinylDiscRefractEffect: RuntimeEffect? by lazy { compileShader("vinyl_disc_refract", VINYL_DISC_REFRACT_AGSL_SHADER) }
     val vinylSpindleEffect: RuntimeEffect? by lazy { compileShader("vinyl_spindle", VINYL_SPINDLE_AGSL_SHADER) }
     val livingLightAuroraEffect: RuntimeEffect? by lazy { compileShader("living_light_aurora", LIVING_LIGHT_AURORA_AGSL_SHADER) }
+    val orbitalSatinRimEffect: RuntimeEffect? by lazy { compileShader("orbital_satin_rim", SATIN_DUAL_RIM_AGSL_SHADER) }
     val holidayFrostVignetteEffect: RuntimeEffect? by lazy { compileShader("holiday_frost_vignette", HOLIDAY_FROST_VIGNETTE_AGSL) }
     val holidayButtonIceEffect: RuntimeEffect? by lazy { compileShader("holiday_button_ice", HOLIDAY_BUTTON_ICE_AGSL) }
     val holidayBlizzardEffect: RuntimeEffect? by lazy { compileShader("holiday_blizzard", HOLIDAY_BLIZZARD_STORM_AGSL) }
@@ -1275,6 +1278,77 @@ actual fun PlatformLivingLightAuroraCanvas(
             }
             scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
                 drawLayer(auroraLayer)
+            }
+        } finally {
+            skiaPaint.shader = null
+            shader.close()
+        }
+    }
+}
+
+@Composable
+actual fun PlatformOrbitalSatinRimCanvas(
+    frameTickProvider: () -> Int,
+    menuFlipProgressProvider: () -> Float,
+    alphaProvider: () -> Float,
+    thetaProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    midPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    energyProvider: () -> Float,
+    colorsProvider: () -> Triple<Color, Color, Color>,
+    discDiameterFraction: Float,
+    modifier: Modifier,
+) {
+    val effect = DesktopShaderCache.orbitalSatinRimEffect
+    if (effect == null || desktopSoftwareRenderDetected) {
+        FallbackOrbitalSatinRimCanvas(
+            frameTickProvider = frameTickProvider,
+            menuFlipProgressProvider = menuFlipProgressProvider,
+            alphaProvider = alphaProvider,
+            thetaProvider = thetaProvider,
+            bassPulseProvider = bassPulseProvider,
+            midPulseProvider = midPulseProvider,
+            highPulseProvider = highPulseProvider,
+            energyProvider = energyProvider,
+            colorsProvider = colorsProvider,
+            discDiameterFraction = discDiameterFraction,
+            modifier = modifier,
+        )
+        return
+    }
+    val builder = remember(effect) { RuntimeShaderBuilder(effect) }
+    val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+    DisposableEffect(builder, skiaPaint) {
+        onDispose {
+            runCatching { skiaPaint.close() }
+            runCatching { builder.close() }
+        }
+    }
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        if (menuFlipProgressProvider().coerceIn(0f, 1f) >= 0.5f) return@Canvas
+        val alpha = alphaProvider().coerceIn(0f, 1f)
+        if (alpha <= 0.006f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val (pri, sec, hi) = colorsProvider()
+        val discR = minOf(size.width, size.height) * discDiameterFraction * 0.475f
+        builder.uniform("u_center", size.width * 0.5f, size.height * 0.5f)
+        builder.uniform("u_discR", discR)
+        builder.uniform("u_theta", thetaProvider())
+        builder.uniform("u_bassP", bassPulseProvider())
+        builder.uniform("u_midP", midPulseProvider())
+        builder.uniform("u_highP", highPulseProvider())
+        builder.uniform("u_energy", energyProvider())
+        builder.uniform("u_alpha", alpha)
+        builder.uniform("u_pri", pri.red, pri.green, pri.blue)
+        builder.uniform("u_sec", sec.red, sec.green, sec.blue)
+        builder.uniform("u_hi", hi.red, hi.green, hi.blue)
+        val shader = builder.makeShader()
+        try {
+            skiaPaint.shader = shader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height), skiaPaint)
             }
         } finally {
             skiaPaint.shader = null

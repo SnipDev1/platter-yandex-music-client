@@ -1,9 +1,8 @@
 package com.platter.music.ui.theme
 
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
-import com.platter.music.domain.model.ThemeMode
+import androidx.compose.ui.graphics.luminance
 import com.platter.music.platform.boxBlurArgbPixels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,27 +37,17 @@ class LiquidGlassTest {
     }
 
     @Test
-    fun `adaptColorSchemeForBackdrop switches foreground polarity on bright and dark backdrops`() {
+    fun `adaptColorSchemeForBackdrop keeps dark theme polarity and readable contrast`() {
         val base = darkColorScheme(primary = Color(0xFF102050))
         val darkResult = adaptColorSchemeForBackdrop(base, Color(0xFF12141A))
         assertTrue(darkResult.second)
         assertTrue(computeContrastRatio(darkResult.first.onBackground, Color(0xFF12141A)) >= 12f)
         assertTrue(computeContrastRatio(darkResult.first.primary, Color(0xFF12141A)) >= 3.8f)
 
-        val brightBg = Color(0xFFF3EFE6)
-        val brightResult = adaptColorSchemeForBackdrop(base.copy(primary = Color(0xFFFFEE99)), brightBg)
-        assertFalse(brightResult.second)
-        assertTrue(computeContrastRatio(brightResult.first.onBackground, brightBg) >= 12f)
-        assertTrue(computeContrastRatio(brightResult.first.primary, brightBg) >= 3.8f)
-    }
-
-    @Test
-    fun `resolveEffectiveDarkTheme follows cover brightness when autoThemeFromCover enabled`() {
-        assertFalse(resolveEffectiveDarkTheme(ThemeMode.DARK, systemDark = true, autoThemeFromCover = true, coverIsLight = true))
-        assertTrue(resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemDark = false, autoThemeFromCover = true, coverIsLight = false))
-        assertTrue(resolveEffectiveDarkTheme(ThemeMode.SYSTEM, systemDark = true, autoThemeFromCover = true, coverIsLight = null))
-        assertTrue(resolveEffectiveDarkTheme(ThemeMode.DARK, systemDark = false, autoThemeFromCover = false, coverIsLight = true))
-        assertFalse(resolveEffectiveDarkTheme(ThemeMode.LIGHT, systemDark = true, autoThemeFromCover = false, coverIsLight = false))
+        val brightCoverResult = adaptColorSchemeForBackdrop(base.copy(primary = Color(0xFFFFEE99)), Color(0xFFF3EFE6))
+        assertTrue(brightCoverResult.second)
+        assertTrue(computeContrastRatio(brightCoverResult.first.onSurface, brightCoverResult.first.surface) >= 12f)
+        assertTrue(computeContrastRatio(brightCoverResult.first.onBackground, brightCoverResult.first.background) >= 12f)
     }
 
     @Test
@@ -91,23 +80,17 @@ class LiquidGlassTest {
     }
 
     @Test
-    fun `isBackdropDark uses 0_22 threshold and adaptColorSchemeForBackdrop aligns surface polarity`() {
+    fun `isBackdropDark uses 0_22 threshold and adaptColorSchemeForBackdrop stays dark`() {
         assertFalse(isBackdropDark(Color(0xFF888888)))
         assertTrue(isBackdropDark(Color(0xFF444444)))
 
-        val adaptedLight = adaptColorSchemeForBackdrop(
+        val adaptedFromBright = adaptColorSchemeForBackdrop(
             base = darkColorScheme(),
             effectiveBackdrop = Color(0xFFF3EFE6),
         ).first
-        assertTrue(computeContrastRatio(adaptedLight.onSurface, adaptedLight.surface) >= 12f)
-        assertTrue(computeContrastRatio(adaptedLight.onBackground, adaptedLight.background) >= 12f)
-
-        val adaptedDark = adaptColorSchemeForBackdrop(
-            base = lightColorScheme(),
-            effectiveBackdrop = Color(0xFF12141A),
-        ).first
-        assertTrue(computeContrastRatio(adaptedDark.onSurface, adaptedDark.surface) >= 12f)
-        assertTrue(computeContrastRatio(adaptedDark.onBackground, adaptedDark.background) >= 12f)
+        assertTrue(adaptedFromBright.background.luminance() < 0.22f)
+        assertTrue(computeContrastRatio(adaptedFromBright.onSurface, adaptedFromBright.surface) >= 12f)
+        assertTrue(computeContrastRatio(adaptedFromBright.onBackground, adaptedFromBright.background) >= 12f)
     }
 
     @Test

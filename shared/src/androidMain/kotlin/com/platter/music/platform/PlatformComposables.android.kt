@@ -56,7 +56,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -134,7 +133,9 @@ import com.platter.music.ui.components.DISC_RING_MID_FRAC
 import com.platter.music.ui.components.DISC_RING_WIDTH_FRAC
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.FallbackLivingLightAuroraCanvas
+import com.platter.music.ui.components.FallbackOrbitalSatinRimCanvas
 import com.platter.music.ui.components.LIVING_LIGHT_AURORA_AGSL_SHADER
+import com.platter.music.ui.components.SATIN_DUAL_RIM_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_DISC_AGSL_SHADER
 import com.platter.music.ui.components.VINYL_SPINDLE_AGSL_SHADER
 import com.platter.music.ui.components.computeAuroraHighlightColor
@@ -176,7 +177,7 @@ actual fun PlatformBackHandler(
 actual fun platformDynamicColorScheme(darkTheme: Boolean): ColorScheme? {
     val context = LocalContext.current
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dynamicDarkColorScheme(context)
     } else {
         null
     }
@@ -1757,6 +1758,97 @@ private fun AgslLivingLightAuroraCanvas(
         }
         scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
             drawLayer(auroraLayer)
+        }
+    }
+}
+
+@Composable
+actual fun PlatformOrbitalSatinRimCanvas(
+    frameTickProvider: () -> Int,
+    menuFlipProgressProvider: () -> Float,
+    alphaProvider: () -> Float,
+    thetaProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    midPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    energyProvider: () -> Float,
+    colorsProvider: () -> Triple<Color, Color, Color>,
+    discDiameterFraction: Float,
+    modifier: Modifier,
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        AgslOrbitalSatinRimCanvas(
+            frameTickProvider = frameTickProvider,
+            menuFlipProgressProvider = menuFlipProgressProvider,
+            alphaProvider = alphaProvider,
+            thetaProvider = thetaProvider,
+            bassPulseProvider = bassPulseProvider,
+            midPulseProvider = midPulseProvider,
+            highPulseProvider = highPulseProvider,
+            energyProvider = energyProvider,
+            colorsProvider = colorsProvider,
+            discDiameterFraction = discDiameterFraction,
+            modifier = modifier,
+        )
+    } else {
+        FallbackOrbitalSatinRimCanvas(
+            frameTickProvider = frameTickProvider,
+            menuFlipProgressProvider = menuFlipProgressProvider,
+            alphaProvider = alphaProvider,
+            thetaProvider = thetaProvider,
+            bassPulseProvider = bassPulseProvider,
+            midPulseProvider = midPulseProvider,
+            highPulseProvider = highPulseProvider,
+            energyProvider = energyProvider,
+            colorsProvider = colorsProvider,
+            discDiameterFraction = discDiameterFraction,
+            modifier = modifier,
+        )
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun AgslOrbitalSatinRimCanvas(
+    frameTickProvider: () -> Int,
+    menuFlipProgressProvider: () -> Float,
+    alphaProvider: () -> Float,
+    thetaProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    midPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    energyProvider: () -> Float,
+    colorsProvider: () -> Triple<Color, Color, Color>,
+    discDiameterFraction: Float,
+    modifier: Modifier,
+) {
+    val shader = remember { RuntimeShader(SATIN_DUAL_RIM_AGSL_SHADER) }
+    val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    DisposableEffect(Unit) {
+        onDispose { nativePaint.shader = null }
+    }
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        if (menuFlipProgressProvider().coerceIn(0f, 1f) >= 0.5f) return@Canvas
+        val alpha = alphaProvider().coerceIn(0f, 1f)
+        if (alpha <= 0.006f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val (pri, sec, hi) = colorsProvider()
+        val discR = minOf(size.width, size.height) * discDiameterFraction * 0.475f
+        shader.setFloatUniform("u_center", size.width * 0.5f, size.height * 0.5f)
+        shader.setFloatUniform("u_discR", discR)
+        shader.setFloatUniform("u_theta", thetaProvider())
+        shader.setFloatUniform("u_bassP", bassPulseProvider())
+        shader.setFloatUniform("u_midP", midPulseProvider())
+        shader.setFloatUniform("u_highP", highPulseProvider())
+        shader.setFloatUniform("u_energy", energyProvider())
+        shader.setFloatUniform("u_alpha", alpha)
+        shader.setFloatUniform("u_pri", pri.red, pri.green, pri.blue)
+        shader.setFloatUniform("u_sec", sec.red, sec.green, sec.blue)
+        shader.setFloatUniform("u_hi", hi.red, hi.green, hi.blue)
+        nativePaint.shader = shader
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, nativePaint)
         }
     }
 }

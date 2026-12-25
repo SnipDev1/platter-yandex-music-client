@@ -140,18 +140,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
             }
+            LaunchedEffect(Unit) {
+                val style = SystemBarStyle.dark(Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
             CompositionLocalProvider(LocalPlatterAnimationsActive provides (isResumedState && animationsEnabledState)) {
-                PlatterAppScreen(
-                    container = app.container,
-                    onEffectiveDarkChanged = { effectiveBarsDark ->
-                        val style = if (effectiveBarsDark) {
-                            SystemBarStyle.dark(Color.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(Color.TRANSPARENT, Color.argb(0x80, 0x1B, 0x1B, 0x1B))
-                        }
-                        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-                    },
-                )
+                PlatterAppScreen(container = app.container)
             }
         }
     }

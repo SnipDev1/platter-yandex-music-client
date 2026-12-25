@@ -7,7 +7,6 @@ import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.RepeatMode
-import com.platter.music.domain.model.ThemeMode
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.KeyValueStore
 import java.io.File
@@ -38,9 +37,7 @@ data class PlaybackResumeSnapshot(
 
 @Immutable
 data class AppSettings(
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val coverAccentEnabled: Boolean = true,
-    val autoThemeFromCover: Boolean = true,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val audioQuality: AudioQuality = AudioQuality.LOSSLESS,
     val hapticsEnabled: Boolean = true,
@@ -75,19 +72,9 @@ class AppPreferences(
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-    fun setThemeMode(mode: ThemeMode) {
-        store.putString(KEY_THEME_MODE, mode.name)
-        _settings.update { it.copy(themeMode = mode) }
-    }
-
     fun setCoverAccentEnabled(enabled: Boolean) {
         store.putBoolean(KEY_COVER_ACCENT, enabled)
         _settings.update { it.copy(coverAccentEnabled = enabled) }
-    }
-
-    fun setAutoThemeFromCover(enabled: Boolean) {
-        store.putBoolean(KEY_AUTO_THEME_FROM_COVER, enabled)
-        _settings.update { it.copy(autoThemeFromCover = enabled) }
     }
 
     fun setAppLanguage(language: AppLanguage) {
@@ -489,10 +476,6 @@ class AppPreferences(
     }
 
     private fun readSettings(): AppSettings {
-        val themeMode = store.getString(KEY_THEME_MODE, null)?.let { name ->
-            ThemeMode.entries.firstOrNull { it.name == name }
-        } ?: ThemeMode.SYSTEM
-
         val appLanguage = store.getString(KEY_APP_LANGUAGE, null)?.let { name ->
             AppLanguage.entries.firstOrNull { it.name == name }
         } ?: AppLanguage.SYSTEM
@@ -506,9 +489,7 @@ class AppPreferences(
         }
 
         return AppSettings(
-            themeMode = themeMode,
             coverAccentEnabled = store.getBoolean(KEY_COVER_ACCENT, true),
-            autoThemeFromCover = store.getBoolean(KEY_AUTO_THEME_FROM_COVER, true),
             appLanguage = appLanguage,
             audioQuality = quality,
             hapticsEnabled = store.getBoolean(KEY_HAPTICS, true),
@@ -531,9 +512,7 @@ class AppPreferences(
     }
 
     private companion object {
-        const val KEY_THEME_MODE = "theme_mode"
         const val KEY_COVER_ACCENT = "cover_accent_enabled"
-        const val KEY_AUTO_THEME_FROM_COVER = "auto_theme_from_cover"
         const val KEY_APP_LANGUAGE = "app_language"
         const val KEY_QUALITY = "audio_quality"
         const val KEY_HAPTICS = "haptics_enabled"

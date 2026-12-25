@@ -58,7 +58,6 @@ import com.platter.music.data.repository.FckCensorStatus
 import com.platter.music.domain.model.AppLanguage
 import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.Crate
-import com.platter.music.domain.model.ThemeMode
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.ui.components.FriendPrivacySettingsContent
 import com.platter.music.ui.components.trackTextInputFocus
@@ -77,9 +76,7 @@ fun SettingsScreen(
     onToggleHolidayTheme: (Boolean) -> Unit = {},
     onOpenHolidayRecap: () -> Unit = {},
     onReplayHolidayBlizzard: () -> Unit = {},
-    onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleCoverAccent: (Boolean) -> Unit = {},
-    onToggleAutoThemeFromCover: (Boolean) -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
     onToggleModerateGlass: (Boolean) -> Unit = {},
     onSelectQuality: (AudioQuality) -> Unit,
@@ -190,55 +187,11 @@ fun SettingsScreen(
             }
         }
 
-        // Theme selector
-        Text(strings.themeSection, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Surface(
-            shape = CircleShape,
-            color = Color.Transparent,
-            shadowElevation = 0.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .liquidGlass(
-                    cornerRadius = 50.dp,
-                    isDark = deckColors.isDark,
-                    useContentBackdrop = false,
-                    refractionThickness = 14.dp,
-                    shapeOverride = CircleShape,
-                ),
-        ) {
-            Row(modifier = Modifier.padding(4.dp)) {
-                ThemeMode.entries.forEach { mode ->
-                    val selected = settings.themeMode == mode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(CircleShape)
-                            .background(if (selected) colorScheme.primary.copy(alpha = 0.88f) else Color.Transparent)
-                            .clickable { onSelectThemeMode(mode) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = strings.themeLabel(mode),
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
         SettingToggleRow(
             title = strings.coverAccentTitle,
             subtitle = strings.coverAccentSubtitle,
             checked = settings.coverAccentEnabled,
             onCheckedChange = onToggleCoverAccent,
-        )
-        SettingToggleRow(
-            title = strings.autoThemeFromCoverTitle,
-            subtitle = strings.autoThemeFromCoverSubtitle,
-            checked = settings.autoThemeFromCover,
-            onCheckedChange = onToggleAutoThemeFromCover,
         )
         SettingToggleRow(
             title = "Новогоднее оформление 2026",

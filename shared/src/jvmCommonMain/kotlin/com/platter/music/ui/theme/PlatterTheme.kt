@@ -1,7 +1,6 @@
 package com.platter.music.ui.theme
 
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.unit.Dp
@@ -10,7 +9,6 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -33,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.platter.music.domain.model.AppLanguage
-import com.platter.music.domain.model.ThemeMode
 import com.platter.music.platform.platformDynamicColorScheme
 import java.util.Locale
 import kotlin.math.max
@@ -72,23 +69,6 @@ private val DarkDeckColors = PlatterDeckColors(
     restPostSocket = Color(0xFF262A32),
     spindleHole = Color(0xFF0E0F11),
     isDark = true,
-)
-
-private val LightDeckColors = PlatterDeckColors(
-    plinthSurface = Color(0xFFF1F2F6),
-    platterRim = Color(0xFFD4D8E2),
-    strobeTicks = Color(0xFF8D94A3),
-    vinylBody = Color(0xFF0E1014),
-    vinylGrooveDark = Color(0xFF1E222A),
-    vinylGrooveLight = Color(0xFF2A303B),
-    vinylOuterRim = Color(0xFF3A414E),
-    tonearmSilver = Color(0xFF4E5562),
-    tonearmPivotCap = Color(0xFFE5E8F0),
-    tonearmCounterweight = Color(0xFF636A78),
-    tonearmHeadshell = Color(0xFF2A2E38),
-    restPostSocket = Color(0xFFDCE0E8),
-    spindleHole = Color(0xFFF1F2F6),
-    isDark = false,
 )
 
 /** Live draw-phase theme colors updated at frame rate during swipe/track transitions. */
@@ -152,23 +132,6 @@ fun LiveTintedText(
     )
 }
 
-/** Interpolates effective dark theme blend continuously across live disc swipes. */
-fun resolveLiveSwipeDarkMix(
-    currentIsDark: Boolean,
-    neighborCoverIsLight: Boolean?,
-    autoThemeFromCover: Boolean,
-    swipeFraction: Float,
-    curMixOverride: Float? = null,
-): Float {
-    val startMix = (curMixOverride ?: if (currentIsDark) 1f else 0f).coerceIn(0f, 1f)
-    val targetIsDark = when {
-        autoThemeFromCover && neighborCoverIsLight != null -> !neighborCoverIsLight
-        else -> currentIsDark
-    }
-    val targetMix = if (targetIsDark) 1f else 0f
-    return startMix + (targetMix - startMix) * swipeFraction.coerceIn(0f, 1f)
-}
-
 private val FallbackDarkScheme = darkColorScheme(
     primary = Color(0xFFF4F5F7),
     onPrimary = Color(0xFF0E0F11),
@@ -182,21 +145,6 @@ private val FallbackDarkScheme = darkColorScheme(
     onSurfaceVariant = Color(0xFF8E95A2),
     outline = Color(0xFF2B2F37),
     error = Color(0xFFE5484D),
-)
-
-private val FallbackLightScheme = lightColorScheme(
-    primary = Color(0xFF181B22),
-    onPrimary = Color(0xFFFFFFFF),
-    secondary = Color(0xFF4E5562),
-    onSecondary = Color(0xFFFFFFFF),
-    background = Color(0xFFEFF3F8),
-    onBackground = Color(0xFF14161A),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF14161A),
-    surfaceVariant = Color(0xFFECEEF2),
-    onSurfaceVariant = Color(0xFF5D6472),
-    outline = Color(0xFFD5D9E2),
-    error = Color(0xFFD9383A),
 )
 
 private val PlatterTypography = Typography(
@@ -226,8 +174,8 @@ private val PlatterTypography = Typography(
     ),
 )
 
-internal fun deckColorsFor(isDark: Boolean): PlatterDeckColors =
-    if (isDark) DarkDeckColors else LightDeckColors
+internal fun deckColorsFor(@Suppress("UNUSED_PARAMETER") isDark: Boolean = true): PlatterDeckColors =
+    DarkDeckColors
 
 /** WCAG relative contrast ratio between two opaque/composited colors. */
 fun computeContrastRatio(fg: Color, bg: Color): Float {
@@ -342,39 +290,26 @@ fun computeCoverWhiteness(
     return (lumaRamp * whiteFracRamp * lowChromaFactor).coerceIn(0f, 1f)
 }
 
-fun resolveEffectiveDarkTheme(
-    themeMode: ThemeMode,
-    systemDark: Boolean,
-    autoThemeFromCover: Boolean,
-    coverIsLight: Boolean?,
-): Boolean = when {
-    autoThemeFromCover && coverIsLight != null -> !coverIsLight
-    themeMode == ThemeMode.DARK -> true
-    themeMode == ThemeMode.LIGHT -> false
-    else -> systemDark
-}
-
-/** Adapts text, secondary text, outline, and primary accent colors for contrast against [effectiveBackdrop]. */
+/** Adapts text, secondary text, outline, and primary accent colors for contrast against dark backdrops. */
 fun adaptColorSchemeForBackdrop(
     base: ColorScheme,
     effectiveBackdrop: Color,
     accentOverride: Color? = null,
     secondaryOverride: Color? = null,
 ): Pair<ColorScheme, Boolean> {
-    val darkBackdrop = isBackdropDark(effectiveBackdrop)
-    val onBg = if (darkBackdrop) Color(0xFFF5F6FA) else Color(0xFF111318)
-    val onSurfVar = if (darkBackdrop) Color(0xFFC2C9D6) else Color(0xFF424A59)
-    val baseOutline = if (darkBackdrop) Color(0xFF4B5263) else Color(0xFF8C94A6)
+    val onBg = Color(0xFFF5F6FA)
+    val onSurfVar = Color(0xFFC2C9D6)
+    val baseOutline = Color(0xFF4B5263)
     val readablePrimary = ensureReadableAccent(
         accent = accentOverride ?: base.primary,
         background = effectiveBackdrop,
-        preferLightForeground = darkBackdrop,
+        preferLightForeground = true,
         minContrast = 4.5f,
     )
     val readableSecondary = ensureReadableAccent(
         accent = secondaryOverride ?: accentOverride ?: base.secondary,
         background = effectiveBackdrop,
-        preferLightForeground = darkBackdrop,
+        preferLightForeground = true,
         minContrast = 3.2f,
     )
     val onPrimary = if (computeContrastRatio(Color.White, readablePrimary) >= computeContrastRatio(Color(0xFF0E1015), readablePrimary)) {
@@ -384,27 +319,26 @@ fun adaptColorSchemeForBackdrop(
     }
     val hasCoverAccent = accentOverride != null
     val primaryContainer = if (hasCoverAccent) {
-        lerp(effectiveBackdrop, readablePrimary, if (darkBackdrop) 0.34f else 0.24f)
+        lerp(effectiveBackdrop, readablePrimary, 0.34f)
     } else {
         base.primaryContainer
     }
     val secondaryContainer = if (hasCoverAccent || secondaryOverride != null) {
-        lerp(effectiveBackdrop, readableSecondary, if (darkBackdrop) 0.28f else 0.20f)
+        lerp(effectiveBackdrop, readableSecondary, 0.28f)
     } else {
         base.secondaryContainer
     }
-    val polarityBase = if (darkBackdrop) FallbackDarkScheme else FallbackLightScheme
-    val baseMatchesPolarity = (base.surface.luminance() < 0.22f) == darkBackdrop
-    val adaptedBackground = if (baseMatchesPolarity) base.background else polarityBase.background
-    val adaptedSurface = if (baseMatchesPolarity) base.surface else polarityBase.surface
-    val baseSurfaceVariant = if (baseMatchesPolarity) base.surfaceVariant else polarityBase.surfaceVariant
+    val baseIsDark = base.surface.luminance() < 0.22f
+    val adaptedBackground = if (baseIsDark) base.background else FallbackDarkScheme.background
+    val adaptedSurface = if (baseIsDark) base.surface else FallbackDarkScheme.surface
+    val baseSurfaceVariant = if (baseIsDark) base.surfaceVariant else FallbackDarkScheme.surfaceVariant
     val surfaceVariant = if (hasCoverAccent) {
-        lerp(baseSurfaceVariant, readablePrimary, if (darkBackdrop) 0.14f else 0.10f)
+        lerp(baseSurfaceVariant, readablePrimary, 0.14f)
     } else {
         baseSurfaceVariant
     }
     val outline = if (hasCoverAccent) {
-        lerp(baseOutline, readablePrimary, if (darkBackdrop) 0.30f else 0.24f)
+        lerp(baseOutline, readablePrimary, 0.30f)
     } else {
         baseOutline
     }
@@ -422,14 +356,14 @@ fun adaptColorSchemeForBackdrop(
         secondaryContainer = secondaryContainer,
         surfaceVariant = surfaceVariant,
         outline = outline,
-    ) to darkBackdrop
+    ) to true
 }
 
-internal fun platterBaseBackground(isDark: Boolean): Color =
-    if (isDark) FallbackDarkScheme.background else FallbackLightScheme.background
+internal fun platterBaseBackground(@Suppress("UNUSED_PARAMETER") isDark: Boolean = true): Color =
+    FallbackDarkScheme.background
 
-internal fun platterBaseColorScheme(isDark: Boolean): ColorScheme =
-    if (isDark) FallbackDarkScheme else FallbackLightScheme
+internal fun platterBaseColorScheme(@Suppress("UNUSED_PARAMETER") isDark: Boolean = true): ColorScheme =
+    FallbackDarkScheme
 
 internal fun lerpColorScheme(a: ColorScheme, b: ColorScheme, t: Float): ColorScheme {
     val f = t.coerceIn(0f, 1f)
@@ -455,18 +389,16 @@ internal fun lerpColorScheme(a: ColorScheme, b: ColorScheme, t: Float): ColorSch
 
 @Composable
 fun PlatterTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
     appLanguage: AppLanguage = AppLanguage.SYSTEM,
     useSystemDynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = (if (useSystemDynamicColor) platformDynamicColorScheme(darkTheme) else null)
-        ?: if (darkTheme) FallbackDarkScheme else FallbackLightScheme
-    val deckColors = if (darkTheme) DarkDeckColors else LightDeckColors
+    val colorScheme = (if (useSystemDynamicColor) platformDynamicColorScheme(darkTheme = true) else null)
+        ?: FallbackDarkScheme
     val strings = resolveStrings(appLanguage)
 
     CompositionLocalProvider(
-        LocalPlatterDeckColors provides deckColors,
+        LocalPlatterDeckColors provides DarkDeckColors,
         LocalPlatterStrings provides strings,
     ) {
         MaterialTheme(

@@ -235,6 +235,21 @@ expect fun PlatformLivingLightAuroraCanvas(
 )
 
 @Composable
+expect fun PlatformOrbitalSatinRimCanvas(
+    frameTickProvider: () -> Int,
+    menuFlipProgressProvider: () -> Float,
+    alphaProvider: () -> Float,
+    thetaProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    midPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    energyProvider: () -> Float,
+    colorsProvider: () -> Triple<Color, Color, Color>,
+    discDiameterFraction: Float,
+    modifier: Modifier,
+)
+
+@Composable
 expect fun PlatformOAuthWebView(
     oauthUrl: String,
     onTokenCaptured: (String) -> Unit,

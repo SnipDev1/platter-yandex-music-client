@@ -392,8 +392,13 @@ fun PlayerScreen(
         else -> strings.startMyWaveCta
     }
 
-    val upcoming = remember(playerState.queue, playerState.currentIndex, playerState.repeatMode) {
-        playerState.upcomingTracks(60)
+    val (upcoming, queueStripAnchorIndex) = remember(playerState.queue, playerState.currentIndex, playerState.repeatMode) {
+        buildQueueStripItems(
+            queue = playerState.queue,
+            currentIndex = playerState.currentIndex,
+            repeatMode = playerState.repeatMode,
+            maxSide = 60,
+        )
     }
 
     val openTrackArtist: (List<ArtistRef>) -> Unit = { refs ->
@@ -609,6 +614,7 @@ fun PlayerScreen(
                                 currentIndex = playerState.currentIndex,
                                 totalCount = playerState.queue.size,
                                 upcoming = upcoming,
+                                upcomingAnchorIndex = queueStripAnchorIndex,
                                 personalTopTrackIds = personalTopTrackIds,
                                 playStatsPeriod = playStatsPeriod,
                                 listeningStats = listeningStats,
@@ -914,6 +920,7 @@ fun PlayerScreen(
                         currentIndex = playerState.currentIndex,
                         totalCount = playerState.queue.size,
                         upcoming = upcoming,
+                        upcomingAnchorIndex = queueStripAnchorIndex,
                         personalTopTrackIds = personalTopTrackIds,
                         playStatsPeriod = playStatsPeriod,
                         listeningStats = listeningStats,
@@ -982,6 +989,7 @@ fun PlayerScreen(
                     currentIndex = playerState.currentIndex,
                     totalCount = playerState.queue.size,
                     upcoming = upcoming,
+                    upcomingAnchorIndex = queueStripAnchorIndex,
                     personalTopTrackIds = personalTopTrackIds,
                     playStatsPeriod = playStatsPeriod,
                     listeningStats = listeningStats,
@@ -2459,6 +2467,7 @@ private fun TopQueueBar(
     currentIndex: Int,
     totalCount: Int,
     upcoming: List<Pair<Int, Track>>,
+    upcomingAnchorIndex: Int = 0,
     personalTopTrackIds: Set<String>,
     playStatsPeriod: PlayStatsPeriod,
     listeningStats: ListeningStatsSnapshot,
@@ -2673,7 +2682,8 @@ private fun TopQueueBar(
 
         if (upcoming.isNotEmpty()) {
             Spacer(modifier = Modifier.height(if (compact) 4.dp else 7.dp))
-            val rowState = rememberLazyListState()
+            val safeAnchor = upcomingAnchorIndex.coerceIn(0, upcoming.lastIndex)
+            val rowState = rememberLazyListState(initialFirstVisibleItemIndex = safeAnchor)
             val isRowScrolling by remember { derivedStateOf { rowState.isScrollInProgress } }
             var previewUpcoming by remember { mutableStateOf(upcoming) }
             var draggedKey by remember { mutableStateOf<String?>(null) }
@@ -2698,12 +2708,14 @@ private fun TopQueueBar(
                 }
             }
 
-            LaunchedEffect(currentIndex, crateId, isReverseOrderEnabled, isShuffleEnabled) {
+            LaunchedEffect(currentIndex, crateId, isReverseOrderEnabled, isShuffleEnabled, safeAnchor) {
                 if (draggedKey == null && previewUpcoming.isNotEmpty()) {
-                    if (rowState.firstVisibleItemIndex in 1..6) {
-                        rowState.animateScrollToItem(0)
-                    } else if (rowState.firstVisibleItemIndex > 6 || rowState.firstVisibleItemScrollOffset > 0) {
-                        rowState.scrollToItem(0)
+                    val target = safeAnchor.coerceIn(0, previewUpcoming.lastIndex)
+                    val delta = kotlin.math.abs(rowState.firstVisibleItemIndex - target)
+                    if (delta in 1..6) {
+                        rowState.animateScrollToItem(target)
+                    } else if (delta > 6 || (target == rowState.firstVisibleItemIndex && rowState.firstVisibleItemScrollOffset > 0)) {
+                        rowState.scrollToItem(target)
                     }
                 }
             }
@@ -2889,14 +2901,16 @@ private fun TopQueueBar(
                                     if (isItemDragging) {
                                         Modifier.alpha(0f)
                                     } else {
-                                        Modifier.animateItem(
-                                            fadeInSpec = tween(220),
-                                            fadeOutSpec = tween(180),
-                                            placementSpec = spring(
-                                                dampingRatio = 0.88f,
-                                                stiffness = Spring.StiffnessMediumLow,
-                                            ),
-                                        )
+                                        Modifier
+                                            .alpha(if (idx < currentIndex) 0.72f else 1f)
+                                            .animateItem(
+                                                fadeInSpec = tween(220),
+                                                fadeOutSpec = tween(180),
+                                                placementSpec = spring(
+                                                    dampingRatio = 0.88f,
+                                                    stiffness = Spring.StiffnessMediumLow,
+                                                ),
+                                            )
                                     },
                                 ),
                         ) {
@@ -3044,6 +3058,41 @@ private fun TopQueueUpcomingCard(
             },
         )
     }
+}
+
+internal fun buildQueueStripItems(
+    queue: List<Track>,
+    currentIndex: Int,
+    repeatMode: RepeatMode,
+    maxSide: Int = 60,
+): Pair<List<Pair<Int, Track>>, Int> {
+    if (queue.isEmpty() || currentIndex !in queue.indices || maxSide <= 0) {
+        return emptyList<Pair<Int, Track>>() to 0
+    }
+    val prevStart = (currentIndex - maxSide).coerceAtLeast(0)
+    val prev = ArrayList<Pair<Int, Track>>(currentIndex - prevStart)
+    val seen = HashSet<Int>((maxSide * 2).coerceAtMost(queue.size))
+    seen += currentIndex
+    for (i in prevStart until currentIndex) {
+        prev += i to queue[i]
+        seen += i
+    }
+    val next = ArrayList<Pair<Int, Track>>(maxSide.coerceAtMost(queue.size))
+    for (offset in 1..maxSide) {
+        val rawIdx = currentIndex + offset
+        val idx = when {
+            rawIdx < queue.size -> rawIdx
+            repeatMode == RepeatMode.ALL && queue.size > 1 -> rawIdx % queue.size
+            else -> break
+        }
+        if (!seen.add(idx)) continue
+        next += idx to queue[idx]
+    }
+    val combined = ArrayList<Pair<Int, Track>>(prev.size + next.size)
+    combined.addAll(prev)
+    combined.addAll(next)
+    val anchor = if (next.isNotEmpty()) prev.size else (combined.size - 1).coerceAtLeast(0)
+    return combined to anchor
 }
 
 internal fun resolveUpcomingQueueMoveIndices(

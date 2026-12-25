@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.platter.music.playback.AudioRhythmSnapshot
+import com.platter.music.platform.PlatformOrbitalSatinRimCanvas
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
@@ -838,8 +839,69 @@ internal fun computeOrbitalTransitionAlpha(
 }
 
 /**
- * 3-ribbon Liquid Glass spectral halo orbiting outside the transparent vinyl disc edge at full 60–120 FPS.
- * Displaces strictly outward from `discR * 1.008f` so gold/silver/bronze medal rings remain crisp.
+ * Single-pass analytical AGSL/SkSL shader for Variant 09A (Satin Dual-Rim + Soft Tidal Bloom).
+ * Fades strictly to zero before r = 1.52 so no rectangular box border appears in the 1.48x canvas.
+ */
+const val SATIN_DUAL_RIM_AGSL_SHADER: String = """
+uniform float2 u_center;
+uniform float u_discR;
+uniform float u_theta;
+uniform float u_bassP;
+uniform float u_midP;
+uniform float u_highP;
+uniform float u_energy;
+uniform float u_alpha;
+uniform float3 u_pri;
+uniform float3 u_sec;
+uniform float3 u_hi;
+
+float gauss(float x, float w) {
+    float d = x / max(w, 0.0005);
+    return exp(-(d * d));
+}
+
+half4 main(float2 fc) {
+    float2 p = (fc - u_center) / max(u_discR, 1.0);
+    float r = length(p);
+    float edgeFade = 1.0 - smoothstep(1.06, 1.52, r);
+    if (edgeFade <= 0.0005) return half4(0.0);
+
+    float ang = atan(p.y, p.x);
+    float3 gradCol = mix(u_pri, u_sec, 0.5 + 0.5 * cos(ang * 2.0 - u_theta));
+    float3 warmHi = mix(gradCol, u_hi, 0.55);
+
+    float bgR = r * 0.56;
+    float radialBloom = exp(-bgR * bgR * (1.85 - 0.35 * u_bassP));
+    float2 diagDir = float2(cos(u_theta - 0.7), sin(u_theta - 0.7));
+    float2 off1 = diagDir * 0.55;
+    float2 off2 = -diagDir * 0.62;
+    float wash1 = exp(-dot(p - off1, p - off1) * 0.72);
+    float wash2 = exp(-dot(p - off2, p - off2) * 0.68);
+    float bgA = (radialBloom * (0.20 + 0.24 * u_bassP) + (wash1 * 0.10 + wash2 * 0.08) * (0.5 + 0.5 * u_midP)) * edgeFade;
+    float3 dirCol = mix(u_pri, u_sec, 0.5 + 0.5 * dot(p / max(r, 0.001), diagDir));
+    float3 rgb = dirCol * bgA;
+    float alpha = bgA;
+
+    float r1 = 1.012 + 0.008 * u_bassP;
+    float r2 = 1.044 + 0.020 * u_bassP + 0.008 * u_midP;
+    float l1 = gauss(r - r1, 0.0085) * (0.76 + 0.22 * u_bassP);
+    float l2 = gauss(r - r2, 0.0055) * (0.36 + 0.26 * u_midP);
+    float haze = gauss(r - (r1 + r2) * 0.5, 0.036) * (0.24 + 0.18 * u_energy);
+    float rimMask = smoothstep(0.985, 1.002, r) * edgeFade;
+    float3 rimC = mix(gradCol, warmHi, l1 * 0.78 + 0.12 * u_highP);
+    rgb += rimC * (l1 * 0.96 + l2 * 0.72 + haze) * rimMask;
+    alpha += (l1 * 0.92 + l2 * 0.58 + haze * 0.75) * rimMask;
+
+    float effA = clamp(u_alpha, 0.0, 1.0);
+    alpha = clamp(alpha, 0.0, 0.96) * effA;
+    rgb = clamp(rgb * effA, 0.0, alpha);
+    return half4(rgb, alpha);
+}
+"""
+
+/**
+ * Variant 09A Satin Dual-Rim + Soft Tidal Bloom hugging the vinyl disc edge.
+ * Single-pass analytical shader on Android 13+/Desktop; lightweight Compose Canvas fallback elsewhere.
  */
 @Composable
 fun OrbitalSpectrumHalo(
@@ -861,14 +923,6 @@ fun OrbitalSpectrumHalo(
     val latestRhythmProvider by rememberUpdatedState(rhythmProvider)
     val latestTransitionAlphaProvider by rememberUpdatedState(transitionAlphaProvider)
 
-    val smoothedBands = remember { FloatArray(AudioRhythmSnapshot.SPECTRUM_BAND_COUNT) }
-    val paths = remember { Array(3) { Path() } }
-    val xs = remember { FloatArray(ORBITAL_SAMPLES) }
-    val ys = remember { FloatArray(ORBITAL_SAMPLES) }
-    val cosTable = remember { FloatArray(ORBITAL_SAMPLES) { i -> cos((i.toFloat() / ORBITAL_SAMPLES) * TWO_PI_F) } }
-    val sinTable = remember { FloatArray(ORBITAL_SAMPLES) { i -> sin((i.toFloat() / ORBITAL_SAMPLES) * TWO_PI_F) } }
-    val angles = remember { FloatArray(ORBITAL_SAMPLES) { i -> (i.toFloat() / ORBITAL_SAMPLES) * TWO_PI_F } }
-
     val timeSecRef = remember { floatArrayOf(0f) }
     val bassPulseRef = remember { floatArrayOf(0f) }
     val midPulseRef = remember { floatArrayOf(0f) }
@@ -883,32 +937,14 @@ fun OrbitalSpectrumHalo(
         adaptOrbitalHaloColors(
             primaryColor = primaryColor,
             secondaryColor = secondaryColor,
-            darkMix = if (isDark) 1f else 0f,
+            darkMix = 1f,
             coverWhiteness = coverWhiteness,
         )
-    }
-    val density = LocalDensity.current
-    val canBlur = remember { supportsAmbientImageBlur() }
-    val ribbonStrokes = remember(density.density, canBlur) {
-        val specs = if (canBlur) {
-            floatArrayOf(15.0f, 6.2f, 11.5f, 4.6f, 8.0f, 3.2f)
-        } else {
-            // Triple feathered strokes when RenderEffect blur is unavailable: outer, mid, soft core
-            floatArrayOf(18.0f, 9.5f, 4.8f, 14.0f, 7.2f, 3.6f, 10.0f, 5.2f, 2.6f)
-        }
-        Array(specs.size) { idx ->
-            Stroke(
-                width = with(density) { specs[idx].dp.toPx() },
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            )
-        }
     }
     val brushCache = remember { OrbitalBrushCache() }
 
     LaunchedEffect(animationsActive, latestIsPlaying, latestVisible) {
         if (!animationsActive) {
-            smoothedBands.fill(0f)
             haloAlphaRef[0] = 0f
             energyRef[0] = 0f
             hasActiveHalo = false
@@ -917,36 +953,20 @@ fun OrbitalSpectrumHalo(
         var lastNanos = 0L
         while (true) {
             val targetAlpha = if (latestIsPlaying && latestVisible) 1f else 0f
-            var maxBand = 0f
-            for (b in smoothedBands.indices) {
-                if (smoothedBands[b] > maxBand) maxBand = smoothedBands[b]
-            }
-            if (targetAlpha == 0f && haloAlphaRef[0] < 0.006f && maxBand < 0.005f) {
-                smoothedBands.fill(0f)
+            if (targetAlpha == 0f && haloAlphaRef[0] < 0.006f && energyRef[0] < 0.005f) {
                 haloAlphaRef[0] = 0f
                 energyRef[0] = 0f
+                bassPulseRef[0] = 0f
+                midPulseRef[0] = 0f
+                highPulseRef[0] = 0f
                 hasActiveHalo = false
                 break
             }
             withFrameNanos { now ->
-                // ~41 Hz keeps blurred orbital ribbons silky while halving BlurEffect GPU cost.
-                if (lastNanos != 0L && (now - lastNanos) < 24_000_000L) return@withFrameNanos
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
 
                 val rhythm = if (latestIsPlaying) latestRhythmProvider() else AudioRhythmSnapshot.ZERO
-                val spec = rhythm.spectrum
-                val bandCount = minOf(smoothedBands.size, spec.size)
-                for (b in 0 until bandCount) {
-                    val target = spec[b].coerceIn(0f, 1f)
-                    val rate = if (target > smoothedBands[b]) 22f else 9.5f
-                    smoothedBands[b] = smoothExp(smoothedBands[b], target, ratePerSec = rate, dtSec = dt)
-                }
-                if (spec.isEmpty()) {
-                    for (b in smoothedBands.indices) {
-                        smoothedBands[b] = smoothExp(smoothedBands[b], 0f, ratePerSec = 9.5f, dtSec = dt)
-                    }
-                }
                 bassPulseRef[0] = smoothExp(bassPulseRef[0], rhythm.bassPulse, ratePerSec = 14f, dtSec = dt)
                 midPulseRef[0] = smoothExp(midPulseRef[0], rhythm.midPulse, ratePerSec = 14f, dtSec = dt)
                 highPulseRef[0] = smoothExp(highPulseRef[0], rhythm.highPulse, ratePerSec = 16f, dtSec = dt)
@@ -957,7 +977,7 @@ fun OrbitalSpectrumHalo(
                 val alphaRate = if (nextAlphaTarget > haloAlphaRef[0]) 6.5f else 14f
                 haloAlphaRef[0] = smoothExp(haloAlphaRef[0], nextAlphaTarget, ratePerSec = alphaRate, dtSec = dt)
 
-                timeSecRef[0] += dt * (0.95f + 0.55f * energyRef[0])
+                timeSecRef[0] = (timeSecRef[0] + dt * (0.90f + 0.50f * energyRef[0])) % (TWO_PI_F * 64f)
                 val active = haloAlphaRef[0] > 0.006f
                 if (hasActiveHalo != active) hasActiveHalo = active
                 if (active) frameTick++
@@ -967,331 +987,124 @@ fun OrbitalSpectrumHalo(
 
     if (!hasActiveHalo) return
 
-    OrbitalSpectrumHaloCanvas(
-        canBlur = canBlur,
+    PlatformOrbitalSatinRimCanvas(
         frameTickProvider = { frameTick },
         menuFlipProgressProvider = menuFlipProgressProvider,
-        haloAlphaRef = haloAlphaRef,
+        alphaProvider = { haloAlphaRef[0] },
+        thetaProvider = { timeSecRef[0] },
+        bassPulseProvider = { bassPulseRef[0] },
+        midPulseProvider = { midPulseRef[0] },
+        highPulseProvider = { highPulseRef[0] },
+        energyProvider = { energyRef[0] },
+        colorsProvider = {
+            val liveAccent = liveAccentProvider?.invoke()
+            if (liveAccent != null) {
+                val lp = liveAccent.primary
+                val ls = liveAccent.secondary
+                val lw = liveAccent.coverWhiteness
+                if (brushCache.lastLivePrimary != lp ||
+                    brushCache.lastLiveSecondary != ls ||
+                    abs(brushCache.lastLiveWhiteness - lw) > 0.01f
+                ) {
+                    val adapted = adaptOrbitalHaloColors(lp, ls, 1f, lw)
+                    brushCache.cachedLiveC1 = adapted.first
+                    brushCache.cachedLiveC2 = adapted.second
+                    brushCache.cachedLiveC3 = adapted.third
+                    brushCache.lastLivePrimary = lp
+                    brushCache.lastLiveSecondary = ls
+                    brushCache.lastLiveWhiteness = lw
+                }
+                Triple(brushCache.cachedLiveC1, brushCache.cachedLiveC2, brushCache.cachedLiveC3)
+            } else {
+                adaptedColors
+            }
+        },
         discDiameterFraction = discDiameterFraction,
-        timeSecRef = timeSecRef,
-        energyRef = energyRef,
-        bassPulseRef = bassPulseRef,
-        midPulseRef = midPulseRef,
-        highPulseRef = highPulseRef,
-        liveAccentProvider = liveAccentProvider,
-        primaryColor = primaryColor,
-        secondaryColor = secondaryColor,
-        adaptedColors = adaptedColors,
-        isDark = isDark,
-        coverWhiteness = coverWhiteness,
-        brushCache = brushCache,
-        paths = paths,
-        smoothedBands = smoothedBands,
-        angles = angles,
-        xs = xs,
-        ys = ys,
-        cosTable = cosTable,
-        sinTable = sinTable,
-        ribbonStrokes = ribbonStrokes,
         modifier = modifier,
     )
 }
 
 @Composable
-private fun OrbitalSpectrumHaloCanvas(
-    canBlur: Boolean,
+internal fun FallbackOrbitalSatinRimCanvas(
     frameTickProvider: () -> Int,
     menuFlipProgressProvider: () -> Float,
-    haloAlphaRef: FloatArray,
+    alphaProvider: () -> Float,
+    thetaProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    midPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    energyProvider: () -> Float,
+    colorsProvider: () -> Triple<Color, Color, Color>,
     discDiameterFraction: Float,
-    timeSecRef: FloatArray,
-    energyRef: FloatArray,
-    bassPulseRef: FloatArray,
-    midPulseRef: FloatArray,
-    highPulseRef: FloatArray,
-    liveAccentProvider: (() -> com.platter.music.ui.theme.PlatterLiveAccent)?,
-    primaryColor: Color,
-    secondaryColor: Color,
-    adaptedColors: Triple<Color, Color, Color>,
-    isDark: Boolean,
-    coverWhiteness: Float,
-    brushCache: OrbitalBrushCache,
-    paths: Array<Path>,
-    smoothedBands: FloatArray,
-    angles: FloatArray,
-    xs: FloatArray,
-    ys: FloatArray,
-    cosTable: FloatArray,
-    sinTable: FloatArray,
-    ribbonStrokes: Array<Stroke>,
     modifier: Modifier,
 ) {
-    val blurLayer = if (canBlur) rememberGraphicsLayer() else null
-    var lastBlurRadiusPx by remember { mutableFloatStateOf(-1f) }
-    if (blurLayer != null) {
-        DisposableEffect(blurLayer) {
-            onDispose { blurLayer.renderEffect = null }
-        }
-    }
+    val brushCache = remember { OrbitalBrushCache() }
+    val density = LocalDensity.current
+    val innerStroke = remember(density.density) { Stroke(width = with(density) { 1.6.dp.toPx() }) }
+    val outerStroke = remember(density.density) { Stroke(width = with(density) { 1.0.dp.toPx() }) }
+    val hazeStroke = remember(density.density) { Stroke(width = with(density) { 10.dp.toPx() }) }
 
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTickProvider()
-        val flipP = menuFlipProgressProvider().coerceIn(0f, 1f)
-        if (flipP >= 0.5f) return@Canvas
-        val alpha = haloAlphaRef[0].coerceIn(0f, 1f)
+        if (menuFlipProgressProvider().coerceIn(0f, 1f) >= 0.5f) return@Canvas
+        val alpha = alphaProvider().coerceIn(0f, 1f)
         if (alpha <= 0.006f || size.width <= 1f || size.height <= 1f) return@Canvas
 
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
         val discR = minOf(size.width, size.height) * discDiameterFraction * 0.475f
-        val baseR = discR * 1.008f
-        val t = timeSecRef[0]
-        val energy = energyRef[0]
-        val bassP = bassPulseRef[0]
-        val midP = midPulseRef[0]
-        val highP = highPulseRef[0]
-        val coronaRadius = (discR * 1.24f).coerceAtLeast(1f)
-        val centerOffset = Offset(cx, cy)
-        val liveAccent = liveAccentProvider?.invoke()
-        val colPrimary: Color
-        val colSecondary: Color
-        val colHighlight: Color
-        if (liveAccent != null) {
-            val lp = liveAccent.primary
-            val ls = liveAccent.secondary
-            val ld = liveAccent.darkMix
-            val lw = liveAccent.coverWhiteness
-            if (brushCache.lastLivePrimary != lp ||
-                brushCache.lastLiveSecondary != ls ||
-                abs(brushCache.lastLiveDarkMix - ld) > 0.01f ||
-                abs(brushCache.lastLiveWhiteness - lw) > 0.01f
-            ) {
-                val adapted = adaptOrbitalHaloColors(lp, ls, ld, lw)
-                brushCache.cachedLiveC1 = adapted.first
-                brushCache.cachedLiveC2 = adapted.second
-                brushCache.cachedLiveC3 = adapted.third
-                brushCache.lastLivePrimary = lp
-                brushCache.lastLiveSecondary = ls
-                brushCache.lastLiveDarkMix = ld
-                brushCache.lastLiveWhiteness = lw
-            }
-            colPrimary = brushCache.cachedLiveC1
-            colSecondary = brushCache.cachedLiveC2
-            colHighlight = brushCache.cachedLiveC3
-        } else {
-            colPrimary = adaptedColors.first
-            colSecondary = adaptedColors.second
-            colHighlight = adaptedColors.third
-        }
+        val bassP = bassPulseProvider()
+        val midP = midPulseProvider()
+        val highP = highPulseProvider()
+        val energy = energyProvider()
+        val (c1, c2, c3) = colorsProvider()
+        val center = Offset(cx, cy)
+        val bloomR = (discR * 1.48f).coerceAtLeast(1f)
+
         if (brushCache.cx != cx ||
             brushCache.cy != cy ||
             brushCache.discR != discR ||
-            brushCache.c1 != colPrimary ||
-            brushCache.c2 != colSecondary ||
-            brushCache.c3 != colHighlight
+            brushCache.c1 != c1 ||
+            brushCache.c2 != c2 ||
+            brushCache.c3 != c3
         ) {
-            val innerStop = (discR * 0.96f / coronaRadius).coerceIn(0f, 0.88f)
-            val peakStop = (discR * 1.03f / coronaRadius).coerceIn(innerStop + 0.01f, 0.92f)
-            val midStop = ((peakStop + 1f) * 0.5f).coerceIn(peakStop + 0.01f, 0.97f)
             brushCache.coronaBrush = Brush.radialGradient(
-                0.00f to Color.Transparent,
-                innerStop to Color.Transparent,
-                peakStop to colPrimary,
-                midStop to colPrimary.copy(alpha = 0.28f),
+                0.00f to c1.copy(alpha = 0.28f),
+                0.68f to c2.copy(alpha = 0.14f),
                 1.00f to Color.Transparent,
-                center = centerOffset,
-                radius = coronaRadius,
-            )
-            brushCache.glowBrushes[0] = Brush.sweepGradient(
-                0.00f to colPrimary,
-                0.35f to colSecondary,
-                0.70f to colPrimary,
-                1.00f to colPrimary,
-                center = centerOffset,
+                center = center,
+                radius = bloomR,
             )
             brushCache.coreBrushes[0] = Brush.sweepGradient(
-                0.00f to colPrimary,
-                0.42f to colSecondary,
-                0.78f to colPrimary,
-                1.00f to colPrimary,
-                center = centerOffset,
+                0.00f to c1,
+                0.35f to c3,
+                0.65f to c2,
+                1.00f to c1,
+                center = center,
             )
-            brushCache.glowBrushes[1] = Brush.sweepGradient(
-                0.00f to colSecondary,
-                0.35f to colHighlight,
-                0.70f to colSecondary,
-                1.00f to colSecondary,
-                center = centerOffset,
-            )
-            brushCache.coreBrushes[1] = Brush.sweepGradient(
-                0.00f to colSecondary,
-                0.42f to colHighlight,
-                0.78f to colSecondary,
-                1.00f to colSecondary,
-                center = centerOffset,
-            )
-            brushCache.glowBrushes[2] = Brush.sweepGradient(
-                0.00f to colHighlight,
-                0.35f to colPrimary,
-                0.70f to colHighlight,
-                1.00f to colHighlight,
-                center = centerOffset,
-            )
-            brushCache.coreBrushes[2] = Brush.sweepGradient(
-                0.00f to colHighlight,
-                0.42f to colPrimary,
-                0.78f to colHighlight,
-                1.00f to colHighlight,
-                center = centerOffset,
+            brushCache.glowBrushes[0] = Brush.sweepGradient(
+                0.00f to c2,
+                0.50f to c1,
+                1.00f to c2,
+                center = center,
             )
             brushCache.cx = cx
             brushCache.cy = cy
             brushCache.discR = discR
-            brushCache.c1 = colPrimary
-            brushCache.c2 = colSecondary
-            brushCache.c3 = colHighlight
+            brushCache.c1 = c1
+            brushCache.c2 = c2
+            brushCache.c3 = c3
         }
-        val effDarkMix = liveAccent?.darkMix ?: if (isDark) 1f else 0f
-        val effWhiteness = liveAccent?.coverWhiteness ?: coverWhiteness
-        val lightBoost = 1f + 0.42f * maxOf(
-            (1f - effDarkMix).coerceIn(0f, 1f),
-            ((effWhiteness - 0.50f) / 0.15f).coerceIn(0f, 1f),
-        )
-        val coronaAlpha = (alpha * (0.14f + 0.22f * energy + 0.16f * bassP) * lightBoost).coerceIn(0f, 0.62f)
-
-        val drawHaloContent: DrawScope.() -> Unit = {
-            if (coronaAlpha > 0.004f) {
-                brushCache.coronaBrush?.let { coronaBrush ->
-                    drawCircle(
-                        brush = coronaBrush,
-                        alpha = coronaAlpha,
-                        center = centerOffset,
-                        radius = coronaRadius,
-                    )
-                }
-            }
-
-            fun buildAndDrawRibbon(
-                ribbonIdx: Int,
-                bandStart: Int,
-                bandEnd: Int,
-                phaseRad: Float,
-                pulseBoost: Float,
-                maxDispFrac: Float,
-                baseOffsetFrac: Float,
-                glowAlpha: Float,
-                coreAlpha: Float,
-            ) {
-                val path = paths[ribbonIdx]
-                for (i in 0 until ORBITAL_SAMPLES) {
-                    val disp = sampleOrbitalRibbonDisplacement(
-                        spectrum = smoothedBands,
-                        angleRad = angles[i],
-                        phaseRad = phaseRad,
-                        bandStart = bandStart,
-                        bandEnd = bandEnd,
-                        pulseBoost = pulseBoost,
-                    )
-                    val r = baseR + discR * (baseOffsetFrac + maxDispFrac * disp)
-                    xs[i] = cx + cosTable[i] * r
-                    ys[i] = cy + sinTable[i] * r
-                }
-                path.rewind()
-                val lastIdx = ORBITAL_SAMPLES - 1
-                path.moveTo((xs[lastIdx] + xs[0]) * 0.5f, (ys[lastIdx] + ys[0]) * 0.5f)
-                for (i in 0 until ORBITAL_SAMPLES) {
-                    val nextIdx = if (i == lastIdx) 0 else i + 1
-                    path.quadraticTo(xs[i], ys[i], (xs[i] + xs[nextIdx]) * 0.5f, (ys[i] + ys[nextIdx]) * 0.5f)
-                }
-                path.close()
-
-                val gAlpha = (glowAlpha * alpha * lightBoost).coerceIn(0f, 0.88f)
-                val cAlpha = (coreAlpha * alpha * lightBoost).coerceIn(0f, 0.96f)
-                val gBrush = brushCache.glowBrushes[ribbonIdx]
-                val cBrush = brushCache.coreBrushes[ribbonIdx]
-                if (canBlur) {
-                    if (gBrush != null) {
-                        drawPath(path = path, brush = gBrush, alpha = gAlpha, style = ribbonStrokes[ribbonIdx * 2])
-                    }
-                    if (cBrush != null) {
-                        drawPath(path = path, brush = cBrush, alpha = cAlpha, style = ribbonStrokes[ribbonIdx * 2 + 1])
-                    }
-                } else {
-                    val base = ribbonIdx * 3
-                    if (gBrush != null) {
-                        drawPath(path = path, brush = gBrush, alpha = (gAlpha * 0.36f).coerceIn(0f, 0.40f), style = ribbonStrokes[base])
-                        drawPath(path = path, brush = gBrush, alpha = (gAlpha * 0.62f).coerceIn(0f, 0.55f), style = ribbonStrokes[base + 1])
-                    }
-                    if (cBrush != null) {
-                        drawPath(path = path, brush = cBrush, alpha = (cAlpha * 0.72f).coerceIn(0f, 0.70f), style = ribbonStrokes[base + 2])
-                    }
-                }
-            }
-
-            buildAndDrawRibbon(
-                ribbonIdx = 0,
-                bandStart = 0,
-                bandEnd = 8,
-                phaseRad = t * 0.42f,
-                pulseBoost = bassP,
-                maxDispFrac = 0.086f,
-                baseOffsetFrac = 0.006f,
-                glowAlpha = 0.36f + 0.16f * bassP,
-                coreAlpha = 0.44f + 0.20f * bassP,
-            )
-            buildAndDrawRibbon(
-                ribbonIdx = 1,
-                bandStart = 6,
-                bandEnd = 16,
-                phaseRad = -t * 0.55f + 1.8f,
-                pulseBoost = midP,
-                maxDispFrac = 0.064f,
-                baseOffsetFrac = 0.004f,
-                glowAlpha = 0.32f + 0.16f * midP,
-                coreAlpha = 0.40f + 0.20f * midP,
-            )
-            buildAndDrawRibbon(
-                ribbonIdx = 2,
-                bandStart = 13,
-                bandEnd = 23,
-                phaseRad = t * 0.78f + 3.4f,
-                pulseBoost = highP,
-                maxDispFrac = 0.042f,
-                baseOffsetFrac = 0.002f,
-                glowAlpha = 0.26f + 0.14f * highP,
-                coreAlpha = 0.34f + 0.22f * highP,
-            )
-        }
-
-        if (blurLayer != null) {
-            // Downscaled Gaussian blur (~16x fewer GPU pixels) matches 12dp low-frequency halo visually.
-            val blurScale = 0.25f
-            val bw = (size.width * blurScale).roundToInt().coerceAtLeast(2)
-            val bh = (size.height * blurScale).roundToInt().coerceAtLeast(2)
-            val sx = bw.toFloat() / size.width
-            val sy = bh.toFloat() / size.height
-            val scaledBlurPx = (8.5.dp.toPx() * blurScale).coerceAtLeast(1f)
-            if (blurLayer.renderEffect == null || abs(lastBlurRadiusPx - scaledBlurPx) > 0.25f) {
-                blurLayer.renderEffect = BlurEffect(
-                    renderEffect = null,
-                    radiusX = scaledBlurPx,
-                    radiusY = scaledBlurPx,
-                    edgeTreatment = TileMode.Clamp,
-                )
-                lastBlurRadiusPx = scaledBlurPx
-            }
-            blurLayer.record(size = IntSize(bw, bh)) {
-                scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
-                    drawHaloContent()
-                }
-            }
-            scale(scaleX = 1f / sx, scaleY = 1f / sy, pivot = Offset.Zero) {
-                drawLayer(blurLayer)
-            }
-        } else {
-            drawHaloContent()
-        }
+        val bloomAlpha = (alpha * (0.55f + 0.45f * bassP)).coerceIn(0f, 1f)
+        brushCache.coronaBrush?.let { drawCircle(it, radius = bloomR, center = center, alpha = bloomAlpha) }
+        val r1 = discR * (1.012f + 0.008f * bassP)
+        val r2 = discR * (1.044f + 0.020f * bassP + 0.008f * midP)
+        val rimBrush = brushCache.coreBrushes[0] ?: return@Canvas
+        val outerBrush = brushCache.glowBrushes[0] ?: rimBrush
+        drawCircle(rimBrush, radius = (r1 + r2) * 0.5f, center = center, alpha = (alpha * (0.22f + 0.16f * energy)).coerceIn(0f, 0.5f), style = hazeStroke)
+        drawCircle(rimBrush, radius = r1, center = center, alpha = (alpha * (0.76f + 0.20f * bassP + 0.08f * highP)).coerceIn(0f, 0.96f), style = innerStroke)
+        drawCircle(outerBrush, radius = r2, center = center, alpha = (alpha * (0.36f + 0.26f * midP)).coerceIn(0f, 0.72f), style = outerStroke)
     }
 }
 

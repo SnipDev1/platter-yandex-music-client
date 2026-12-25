@@ -10,7 +10,6 @@ import com.platter.music.domain.model.AudioQuality
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.RepeatMode
-import com.platter.music.domain.model.ThemeMode
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
@@ -108,14 +107,8 @@ interface PlatterStrings {
     val plusActiveLossless: String
     val basicAccount: String
     val logOut: String
-    val themeSection: String
-    val themeSystem: String
-    val themeLight: String
-    val themeDark: String
     val coverAccentTitle: String
     val coverAccentSubtitle: String
-    val autoThemeFromCoverTitle: String
-    val autoThemeFromCoverSubtitle: String
     val languageSection: String
     val langSystem: String
     val langEnglish: String
@@ -491,12 +484,6 @@ interface PlatterStrings {
         val m = totalSec / 60
         val s = totalSec % 60
         return "$m:${s.toString().padStart(2, '0')}"
-    }
-
-    fun themeLabel(mode: ThemeMode): String = when (mode) {
-        ThemeMode.SYSTEM -> themeSystem
-        ThemeMode.LIGHT -> themeLight
-        ThemeMode.DARK -> themeDark
     }
 
     fun languageLabel(lang: AppLanguage): String = when (lang) {
@@ -2959,14 +2946,8 @@ object EnglishStrings : PlatterStrings {
     override val plusActiveLossless = "Yandex Plus active · Lossless available"
     override val basicAccount = "Standard account"
     override val logOut = "Log out"
-    override val themeSection = "Theme"
-    override val themeSystem = "System"
-    override val themeLight = "Light"
-    override val themeDark = "Dark"
     override val coverAccentTitle = "Accent color from cover"
     override val coverAccentSubtitle = "Extract primary colors from current track artwork instead of system monochrome"
-    override val autoThemeFromCoverTitle = "Auto light/dark theme"
-    override val autoThemeFromCoverSubtitle = "Switch light or dark appearance automatically based on track cover"
     override val languageSection = "Language"
     override val langSystem = "System"
     override val langEnglish = "English"
@@ -3305,14 +3286,8 @@ object RussianStrings : PlatterStrings {
     override val plusActiveLossless = "Яндекс Плюс активен · Lossless доступен"
     override val basicAccount = "Базовый аккаунт"
     override val logOut = "Выйти"
-    override val themeSection = "Тема оформления"
-    override val themeSystem = "Системная"
-    override val themeLight = "Светлая"
-    override val themeDark = "Тёмная"
     override val coverAccentTitle = "Акцентный цвет из обложки"
     override val coverAccentSubtitle = "Брать акценты из обложки трека вместо нейтральной палитры"
-    override val autoThemeFromCoverTitle = "Автотема по обложке"
-    override val autoThemeFromCoverSubtitle = "Автоматически выбирать светлую или тёмную тему под обложку трека"
     override val languageSection = "Язык"
     override val langSystem = "Система"
     override val langEnglish = "English"
@@ -3651,14 +3626,8 @@ object UkrainianStrings : PlatterStrings {
     override val plusActiveLossless = "Яндекс Плюс активний · Lossless доступний"
     override val basicAccount = "Базовий акаунт"
     override val logOut = "Вийти"
-    override val themeSection = "Тема оформлення"
-    override val themeSystem = "Системна"
-    override val themeLight = "Світла"
-    override val themeDark = "Темна"
     override val coverAccentTitle = "Акцентний колір з обкладинки"
     override val coverAccentSubtitle = "Брати акценти з обкладинки треку замість нейтральної палітри"
-    override val autoThemeFromCoverTitle = "Автотема за обкладинкою"
-    override val autoThemeFromCoverSubtitle = "Автоматично обирати світлу або темну тему під обкладинку треку"
     override val languageSection = "Мова"
     override val langSystem = "Система"
     override val langEnglish = "English"

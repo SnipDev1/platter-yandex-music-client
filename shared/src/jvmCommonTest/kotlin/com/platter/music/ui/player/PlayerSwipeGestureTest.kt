@@ -1,7 +1,6 @@
 package com.platter.music.ui.player
 
 import com.platter.music.ui.resolveAmbientSwipeCrossfadeAlphas
-import com.platter.music.ui.theme.resolveLiveSwipeDarkMix
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -117,16 +116,6 @@ class PlayerSwipeGestureTest {
         val effCurB = curB * (1f - prevA2)
         assertEquals(0.4f * base, effCurB, 1e-4f)
         assertEquals(0.6f * base, prevA2, 1e-4f)
-    }
-
-    @Test
-    fun `resolveLiveSwipeDarkMix interpolates dark and light themes smoothly across swipe`() {
-        assertEquals(0.75f, resolveLiveSwipeDarkMix(currentIsDark = true, neighborCoverIsLight = true, autoThemeFromCover = true, swipeFraction = 0.25f), 1e-4f)
-        assertEquals(0.0f, resolveLiveSwipeDarkMix(currentIsDark = true, neighborCoverIsLight = true, autoThemeFromCover = true, swipeFraction = 1.0f), 1e-4f)
-        assertEquals(0.6f, resolveLiveSwipeDarkMix(currentIsDark = false, neighborCoverIsLight = false, autoThemeFromCover = true, swipeFraction = 0.6f), 1e-4f)
-        // Without auto-theme-from-cover or neighbor luminance, keep current polarity steady
-        assertEquals(1.0f, resolveLiveSwipeDarkMix(currentIsDark = true, neighborCoverIsLight = true, autoThemeFromCover = false, swipeFraction = 0.7f), 1e-4f)
-        assertEquals(0.0f, resolveLiveSwipeDarkMix(currentIsDark = false, neighborCoverIsLight = null, autoThemeFromCover = true, swipeFraction = 0.7f), 1e-4f)
     }
 
     @Test
