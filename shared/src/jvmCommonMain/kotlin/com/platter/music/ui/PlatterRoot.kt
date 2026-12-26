@@ -1933,7 +1933,7 @@ fun PlatterRoot(
         }
     }
     val moodEffectsState = rememberMoodEffectsState(
-        enabled = isAuthenticated && settings.moodBackgroundEffectsEnabled,
+        enabled = isAuthenticated && settings.moodBackgroundEffectsEnabled && !holidayUiActive,
         targetMood = resolvedTrackMood,
         isPlaying = playerState.isPlaying,
         rhythmProvider = rhythmProvider,
@@ -3684,7 +3684,7 @@ fun PlatterRoot(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
-                    if (settings.moodBackgroundEffectsEnabled) {
+                    if (settings.moodBackgroundEffectsEnabled && !holidayUiActive) {
                         MoodBackdropLayer(modifier = Modifier.fillMaxSize())
                     }
                 }

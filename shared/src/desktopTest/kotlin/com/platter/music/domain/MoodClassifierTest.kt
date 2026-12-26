@@ -7,6 +7,7 @@ import com.platter.music.domain.model.TrackMood
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.DesktopPlaybackBackend
 import com.platter.music.ui.player.MOOD_OVERLAY_AGSL_SHADER
+import com.platter.music.ui.player.MoodParticleSimulation
 import org.jetbrains.skia.RuntimeEffect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -119,5 +120,23 @@ class MoodClassifierTest {
         } finally {
             effect.close()
         }
+    }
+
+    @Test
+    fun `rain simulation advances strictly downward at steady pace`() {
+        val sim = MoodParticleSimulation()
+        sim.ensureMood(TrackMood.MELANCHOLIC_RAIN)
+        val startY = sim.y[0]
+        val startX = sim.x[0]
+        var t = 0f
+        repeat(10) {
+            t += 0.016f
+            sim.step(TrackMood.MELANCHOLIC_RAIN, 0.016f, t)
+        }
+        val expectedDy = sim.speed[0] * 0.16f
+        val actualDy = ((sim.y[0] - startY) + 1f) % 1f
+        val actualDx = ((startX - sim.x[0]) + 1f) % 1f
+        org.junit.Assert.assertEquals(expectedDy, actualDy, 0.002f)
+        org.junit.Assert.assertEquals(expectedDy * 0.16f, actualDx, 0.002f)
     }
 }

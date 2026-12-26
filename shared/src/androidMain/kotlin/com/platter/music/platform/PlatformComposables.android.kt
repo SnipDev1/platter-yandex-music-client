@@ -2771,8 +2771,9 @@ private fun AgslMoodBackdropCanvas(
         val curIdx = currentMoodIndexProvider()
         val prevIdx = previousMoodIndexProvider()
 
-        val scaledW = (size.width * 0.42f).roundToInt().coerceAtLeast(1)
-        val scaledH = (size.height * 0.42f).roundToInt().coerceAtLeast(1)
+        val resScale = if (curIdx == 0) 0.42f else 0.30f
+        val scaledW = (size.width * resScale).roundToInt().coerceAtLeast(1)
+        val scaledH = (size.height * resScale).roundToInt().coerceAtLeast(1)
         val sw = scaledW.toFloat()
         val sh = scaledH.toFloat()
 

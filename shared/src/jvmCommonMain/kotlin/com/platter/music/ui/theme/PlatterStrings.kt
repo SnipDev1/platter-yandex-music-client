@@ -575,9 +575,9 @@ interface PlatterStrings {
     }
 
     fun moodEffectsSubtitle(): String = when (effectiveLanguage) {
-        AppLanguage.RUSSIAN -> "Атмосферные эффекты на экране плеера (дождь, искры, лепестки, сияние) без смены цвета обложки"
-        AppLanguage.UKRAINIAN -> "Атмосферні ефекти на екрані плеєра (дощ, іскри, пелюстки, сяйво) без зміни кольору обкладинки"
-        else -> "Player-screen atmosphere effects (rain, embers, petals, aurora) keeping cover accent colors"
+        AppLanguage.RUSSIAN -> "Эффекты на экране плеера без смены цвета обложки. При активной новогодней теме она в приоритете, а серверный анализ продолжается"
+        AppLanguage.UKRAINIAN -> "Ефекти на екрані плеєра без зміни кольору обкладинки. За активної новорічної теми вона в пріоритеті, а серверний аналіз триває"
+        else -> "Player-screen atmosphere keeping cover accent colors. Holiday theme takes visual priority while server mood analysis continues"
     }
 
     fun recognizingLyricsStatus(progressPct: Int): String = when (effectiveLanguage) {
