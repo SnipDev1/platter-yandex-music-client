@@ -1,0 +1,6 @@
+[platter]
+name=Platter Repository
+baseurl=https://raw.githubusercontent.com/SnipDev1/platter-yandex-music-client/dnf-repo/
+enabled=1
+gpgcheck=0
+repo_gpgcheck=0
