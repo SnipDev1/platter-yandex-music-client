@@ -74,6 +74,7 @@ fun SettingsScreen(
     onCheckUpdates: () -> Unit,
     onOpenRecap: () -> Unit = {},
     onToggleHolidayTheme: (Boolean) -> Unit = {},
+    onToggleMoodEffects: (Boolean) -> Unit = {},
     onOpenHolidayRecap: () -> Unit = {},
     onReplayHolidayBlizzard: () -> Unit = {},
     onToggleCoverAccent: (Boolean) -> Unit = {},
@@ -198,6 +199,12 @@ fun SettingsScreen(
             subtitle = "Еловые ветки, гирлянда, снег и наледь на кнопках",
             checked = settings.holidayThemeEnabled,
             onCheckedChange = onToggleHolidayTheme,
+        )
+        SettingToggleRow(
+            title = strings.moodEffectsTitle(),
+            subtitle = strings.moodEffectsSubtitle(),
+            checked = settings.moodBackgroundEffectsEnabled,
+            onCheckedChange = onToggleMoodEffects,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),

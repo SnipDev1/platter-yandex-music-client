@@ -288,6 +288,11 @@ import com.platter.music.ui.holiday.HolidayTopGarlandOverlay
 import com.platter.music.ui.holiday.LocalHolidayDiscFrostEnabled
 import com.platter.music.ui.holiday.LocalHolidaySnowfallState
 import com.platter.music.ui.holiday.rememberHolidaySnowfallState
+import com.platter.music.ui.player.LocalMoodEffectsState
+import com.platter.music.ui.player.MoodBackdropLayer
+import com.platter.music.ui.player.rememberMoodEffectsState
+import com.platter.music.domain.model.MoodClassifier
+import com.platter.music.domain.model.TrackMood
 import com.platter.music.ui.holiday.rememberProductionHolidayGlassDecorator
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterLiveAccentProvider
@@ -1903,6 +1908,73 @@ fun PlatterRoot(
         },
     )
 
+    var resolvedTrackMood by remember { mutableStateOf(TrackMood.CITY_BOKEH) }
+    val moodTargetTrack = playerState.currentTrack
+    val moodLyrics = playerState.lyricsResult
+    val moodLyricsLoading = playerState.isLyricsLoading
+    LaunchedEffect(settings.moodBackgroundEffectsEnabled, moodTargetTrack?.id, moodLyrics, moodLyricsLoading, isAuthenticated) {
+        if (!settings.moodBackgroundEffectsEnabled || moodTargetTrack == null) return@LaunchedEffect
+        val snippet = MoodClassifier.extractLyricsSnippet(moodLyrics)
+        val snap = rhythmProvider()
+        resolvedTrackMood = MoodClassifier.classify(
+            title = moodTargetTrack.title,
+            artists = moodTargetTrack.artists,
+            lyricsSnippet = snippet,
+            rhythm = snap,
+        ).mood
+        if (moodLyricsLoading || !isAuthenticated) return@LaunchedEffect
+        val remote = app.repository.resolveTrackMood(
+            track = moodTargetTrack,
+            lyricsSnippet = snippet,
+            rhythm = snap,
+        )
+        if (playerState.currentTrack?.id == moodTargetTrack.id) {
+            resolvedTrackMood = remote.mood
+        }
+    }
+    val moodEffectsState = rememberMoodEffectsState(
+        enabled = isAuthenticated && settings.moodBackgroundEffectsEnabled,
+        targetMood = resolvedTrackMood,
+        isPlaying = playerState.isPlaying,
+        rhythmProvider = rhythmProvider,
+        visibilityProvider = {
+            val blocked = showSettings || showRecap || showHolidayRecap || activeRztTrack != null || openedCrate != null || openedArtistId != null || showSearch
+            if (blocked) {
+                0f
+            } else {
+                val pagePos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceAtLeast(0f)
+                (1f - pagePos).coerceIn(0f, 1f)
+            }
+        },
+        primaryColorProvider = {
+            val phase = resolveSwipeTransitionPhase(
+                rawFrac = discSwipeFractionState.floatValue,
+                pendingSnap = pendingSwipeBgSnap[0],
+                pendingCommitDir = pendingSwipeCommitDir[0],
+                hasCommittedTrackChanged = playerState.currentIndex != pendingSwipeCommitIndex[0] ||
+                    playerState.currentTrack?.id != pendingSwipeCommitTrackId[0],
+            )
+            val frac = if (settings.coverAccentEnabled) phase.effectiveRawFrac else 0f
+            val curTop = if (phase.useTargetValues) coverPrimaryTarget else bgTopColorAnim.value
+            lerpSwipeBgColor(curTop, frac, playerState.nextCoverPrimaryArgb, playerState.prevCoverPrimaryArgb)
+        },
+        secondaryColorProvider = {
+            val phase = resolveSwipeTransitionPhase(
+                rawFrac = discSwipeFractionState.floatValue,
+                pendingSnap = pendingSwipeBgSnap[0],
+                pendingCommitDir = pendingSwipeCommitDir[0],
+                hasCommittedTrackChanged = playerState.currentIndex != pendingSwipeCommitIndex[0] ||
+                    playerState.currentTrack?.id != pendingSwipeCommitTrackId[0],
+            )
+            val frac = if (settings.coverAccentEnabled) phase.effectiveRawFrac else 0f
+            val curMid = if (phase.useTargetValues) coverSecondaryTarget else bgMidColorAnim.value
+            lerpSwipeBgColor(curMid, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
+        },
+        onFrameTick = {
+            if (discBackdropActiveRef[0]) discEffectFrameTick++
+        },
+    )
+
     MaterialTheme(colorScheme = colorScheme) {
         CompositionLocalProvider(
             LocalContentColor provides colorScheme.onBackground,
@@ -1914,6 +1986,7 @@ fun PlatterRoot(
             LocalLiquidGlassDecorator provides holidayGlassDecorator,
             LocalHolidayDiscFrostEnabled provides holidayUiActive,
             LocalHolidaySnowfallState provides holidaySnowState,
+            LocalMoodEffectsState provides moodEffectsState,
             LocalModerateGlass provides settings.moderateGlassEnabled,
             LocalLikedPulseAlpha provides sharedLikedPulseAlpha,
             LocalVinylTextMeasurer provides sharedVinylTextMeasurer,
@@ -3003,7 +3076,6 @@ fun PlatterRoot(
                         openedCrate == null &&
                         openedArtistId == null &&
                         activeMenuTrack == null &&
-                        !showLyrics &&
                         !showWaveTuner
                     LaunchedEffect(pullEnabled) {
                         if (!pullEnabled) {
@@ -3612,6 +3684,9 @@ fun PlatterRoot(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
+                    if (settings.moodBackgroundEffectsEnabled) {
+                        MoodBackdropLayer(modifier = Modifier.fillMaxSize())
+                    }
                 }
             }
 
@@ -3720,6 +3795,7 @@ fun PlatterRoot(
                         openRecap()
                     },
                     onToggleHolidayTheme = { app.preferences.setHolidayThemeEnabled(it) },
+                    onToggleMoodEffects = { app.preferences.setMoodBackgroundEffectsEnabled(it) },
                     onOpenHolidayRecap = {
                         showSettings = false
                         recapPeriod = PlayStatsPeriod.YEAR
@@ -5104,6 +5180,7 @@ private fun PlatterSettingsOverlay(
     onDismiss: () -> Unit,
     onOpenRecap: () -> Unit,
     onToggleHolidayTheme: (Boolean) -> Unit,
+    onToggleMoodEffects: (Boolean) -> Unit,
     onOpenHolidayRecap: () -> Unit,
     onReplayHolidayBlizzard: () -> Unit,
     onLoggedOut: () -> Unit,
@@ -5164,6 +5241,7 @@ private fun PlatterSettingsOverlay(
                 },
                 onOpenRecap = onOpenRecap,
                 onToggleHolidayTheme = onToggleHolidayTheme,
+                onToggleMoodEffects = onToggleMoodEffects,
                 onOpenHolidayRecap = onOpenHolidayRecap,
                 onReplayHolidayBlizzard = onReplayHolidayBlizzard,
                 onToggleCoverAccent = { app.preferences.setCoverAccentEnabled(it) },

@@ -130,6 +130,7 @@ class MusicRepository(
     @Volatile private var playlistAutoSyncEpoch: Int = -1
     @Volatile private var lastPlaylistPreloadMs: Long = 0L
     private val unavailableLyricsUntilMs = ConcurrentHashMap<String, Long>()
+    private val groqMoodCache = ConcurrentHashMap<String, com.platter.music.domain.model.TrackMoodResult>()
     private var lastPlaylistAddKey: String? = null
     private var lastPlaylistAddMonoNs: Long = 0L
     private val statsAuthMutex = Mutex()
@@ -2687,6 +2688,54 @@ class MusicRepository(
         runCatching {
             withStatsJwt { jwt, _ -> statsApi.cancelAsrJob(jwt, jobId) }
         }
+    }
+
+    suspend fun resolveTrackMood(
+        track: Track,
+        lyricsSnippet: String,
+        rhythm: com.platter.music.playback.AudioRhythmSnapshot?,
+    ): com.platter.music.domain.model.TrackMoodResult = withContext(Dispatchers.IO) {
+        val fallback = com.platter.music.domain.model.MoodClassifier.classify(
+            title = track.title,
+            artists = track.artists,
+            lyricsSnippet = lyricsSnippet,
+            rhythm = rhythm,
+        )
+        groqMoodCache[track.id]?.let { return@withContext it }
+        if (track.id.startsWith("local_")) return@withContext fallback
+        val hasDsp = rhythm != null && (rhythm.energy > 0.02f || rhythm.estimatedBpm > 30f)
+        val remote = runCatching {
+            withStatsJwt { jwt, _ ->
+                statsApi.analyzeTrackMood(
+                    jwt = jwt,
+                    trackId = track.id,
+                    payload = com.platter.music.data.api.TrackMoodRequestDto(
+                        title = track.title.take(200),
+                        artists = track.artists.take(200),
+                        lyricsSnippet = lyricsSnippet.take(1200).ifBlank { null },
+                        bpm = if (hasDsp && rhythm!!.estimatedBpm > 30f) rhythm.estimatedBpm else null,
+                        energy = if (hasDsp) rhythm!!.energy else null,
+                        bassEnergy = if (hasDsp) rhythm!!.bassEnergy else null,
+                        midEnergy = if (hasDsp) rhythm!!.midEnergy else null,
+                        highEnergy = if (hasDsp) rhythm!!.highEnergy else null,
+                        dynamism = if (hasDsp) rhythm!!.dynamism else null,
+                    ),
+                )
+            }
+        }.getOrNull() ?: return@withContext fallback
+        val parsedMood = com.platter.music.domain.model.TrackMood.fromId(remote.mood) ?: return@withContext fallback
+        val result = com.platter.music.domain.model.TrackMoodResult(
+            mood = parsedMood,
+            valence = remote.valence.coerceIn(-1f, 1f),
+            arousal = remote.arousal.coerceIn(-1f, 1f),
+            confidence = remote.confidence.coerceIn(0f, 1f),
+            source = remote.source,
+        )
+        if (result.source == "groq") {
+            if (groqMoodCache.size > 512) groqMoodCache.clear()
+            groqMoodCache[track.id] = result
+        }
+        result
     }
 
     suspend fun recognizeTrackLyricsOnServer(

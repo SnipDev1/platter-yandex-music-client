@@ -426,8 +426,7 @@ fun PlayerScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(showLyrics) {
-                if (showLyrics) return@pointerInput
+            .pointerInput(Unit) {
                 val triggerPx = 52.dp.toPx()
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
@@ -1510,6 +1509,8 @@ private fun PlayerDeckStage(
                 }
             }
 
+            val latestLyricsSwipeNext by rememberUpdatedState(onCommitLiveSwipeNext)
+            val latestLyricsSwipePrev by rememberUpdatedState(onCommitLiveSwipePrev)
             AnimatedVisibility(
                 visible = showDiscLyrics,
                 enter = fadeIn(tween(340, easing = FastOutSlowInEasing)),
@@ -1527,10 +1528,56 @@ private fun PlayerDeckStage(
                     onOpenCustomLyrics = onOpenCustomLyrics,
                     circular = true,
                     tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                    modifier = Modifier.size(deckSize * 0.945f),
+                    modifier = Modifier
+                        .size(deckSize * 0.945f)
+                        .pointerInput(skipLocked, playerState.hasNextTrack, playerState.hasPrevTrack) {
+                            if (skipLocked) return@pointerInput
+                            val triggerPx = 56.dp.toPx()
+                            val slop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var fired = false
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var horizLocked = false
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        if (!fired && horizLocked) {
+                                            if (totalDx <= -triggerPx && playerState.hasNextTrack) {
+                                                latestLyricsSwipeNext()
+                                            } else if (totalDx >= triggerPx && playerState.hasPrevTrack) {
+                                                latestLyricsSwipePrev()
+                                            }
+                                        }
+                                        break
+                                    }
+                                    totalDx = change.position.x - down.position.x
+                                    totalDy = change.position.y - down.position.y
+                                    if (!horizLocked) {
+                                        if (kotlin.math.abs(totalDy) > slop && kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx)) break
+                                        if (kotlin.math.abs(totalDx) > slop && kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.25f) {
+                                            val canDir = (totalDx < 0f && playerState.hasNextTrack) ||
+                                                (totalDx > 0f && playerState.hasPrevTrack)
+                                            if (!canDir) break
+                                            horizLocked = true
+                                        }
+                                    }
+                                    if (horizLocked) {
+                                        change.consume()
+                                        if (!fired && kotlin.math.abs(totalDx) >= triggerPx * 1.35f) {
+                                            fired = true
+                                            if (totalDx < 0f) latestLyricsSwipeNext() else latestLyricsSwipePrev()
+                                        }
+                                    }
+                                }
+                            }
+                        },
                 )
             }
             discBackMenuContent?.invoke(deckSize)
+            MoodForegroundSlot(zIndex = 9.5f)
             HolidaySnowDepthSlot(plane = 1, zIndex = 10f, ownerPage = 0)
         }
     }

@@ -568,6 +568,18 @@ interface PlatterStrings {
         else -> "Recognize lyrics (AI)"
     }
 
+    fun moodEffectsTitle(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Эффекты настроения трека"
+        AppLanguage.UKRAINIAN -> "Ефекти настрою треку"
+        else -> "Track mood atmosphere"
+    }
+
+    fun moodEffectsSubtitle(): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Атмосферные эффекты на экране плеера (дождь, искры, лепестки, сияние) без смены цвета обложки"
+        AppLanguage.UKRAINIAN -> "Атмосферні ефекти на екрані плеєра (дощ, іскри, пелюстки, сяйво) без зміни кольору обкладинки"
+        else -> "Player-screen atmosphere effects (rain, embers, petals, aurora) keeping cover accent colors"
+    }
+
     fun recognizingLyricsStatus(progressPct: Int): String = when (effectiveLanguage) {
         AppLanguage.RUSSIAN -> "Распознавание… $progressPct%"
         AppLanguage.UKRAINIAN -> "Розпізнавання… $progressPct%"

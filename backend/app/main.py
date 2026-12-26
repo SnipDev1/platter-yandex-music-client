@@ -177,6 +177,8 @@ from app.models import (
     TrackCommentCreateRequest,
     TrackCommentOut,
     TrackCommentsResponse,
+    TrackMoodRequest,
+    TrackMoodResponse,
     UploadedTrackOut,
     UploadedTracksBatchRequest,
     UploadedTracksBatchResponse,
@@ -190,12 +192,15 @@ from app.rate_limit import (
     asr_uid_limiter,
     auth_ip_limiter,
     lyrics_publish_limiter,
+    mood_ip_limiter,
+    mood_uid_limiter,
     public_ip_limiter,
     read_uid_limiter,
     write_ip_limiter,
     write_uid_limiter,
     ws_connect_ip_limiter,
 )
+from app.mood_service import analyze_track_mood
 from app.playback_sync import UserPlaybackSyncHub
 from app.rooms import RoomManager, render_room_landing_html
 from app.rzt_service import RztLookupResponse, lookup_rzt
@@ -979,6 +984,18 @@ async def delete_asr_job(
     write_ip_limiter.check(client_ip(request))
     write_uid_limiter.check(str(uid))
     return await cancel_asr_job(request.app.state.pool, uid, job_id)
+
+
+@app.post("/v1/tracks/{track_id}/mood", response_model=TrackMoodResponse)
+async def post_track_mood(
+    request: Request,
+    body: TrackMoodRequest,
+    track_id: str = Path(min_length=1, max_length=64),
+    uid: int = Depends(require_uid),
+) -> TrackMoodResponse:
+    mood_ip_limiter.check(client_ip(request))
+    mood_uid_limiter.check(str(uid))
+    return await analyze_track_mood(request.app.state.pool, track_id, body)
 
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")

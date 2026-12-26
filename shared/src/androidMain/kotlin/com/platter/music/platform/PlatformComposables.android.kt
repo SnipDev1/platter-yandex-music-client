@@ -142,6 +142,8 @@ import com.platter.music.ui.components.computeAuroraHighlightColor
 import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
+import com.platter.music.ui.player.FallbackMoodBackdropCanvas
+import com.platter.music.ui.player.MOOD_OVERLAY_AGSL_SHADER
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
@@ -2684,6 +2686,129 @@ actual fun PlatformHolidayDiscFrostOverlay(
                 center = platterCenter,
                 style = Stroke(width = frostW),
             )
+        }
+    }
+}
+
+@Composable
+actual fun PlatformMoodBackdropCanvas(
+    frameTickProvider: () -> Int,
+    currentMoodIndexProvider: () -> Int,
+    previousMoodIndexProvider: () -> Int,
+    transitionProgressProvider: () -> Float,
+    timeSecProvider: () -> Float,
+    energyProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    alphaProvider: () -> Float,
+    primaryColorProvider: () -> Color,
+    secondaryColorProvider: () -> Color,
+    modifier: Modifier,
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        AgslMoodBackdropCanvas(
+            frameTickProvider = frameTickProvider,
+            currentMoodIndexProvider = currentMoodIndexProvider,
+            previousMoodIndexProvider = previousMoodIndexProvider,
+            transitionProgressProvider = transitionProgressProvider,
+            timeSecProvider = timeSecProvider,
+            energyProvider = energyProvider,
+            bassPulseProvider = bassPulseProvider,
+            highPulseProvider = highPulseProvider,
+            alphaProvider = alphaProvider,
+            primaryColorProvider = primaryColorProvider,
+            secondaryColorProvider = secondaryColorProvider,
+            modifier = modifier,
+        )
+    } else {
+        FallbackMoodBackdropCanvas(
+            frameTickProvider = frameTickProvider,
+            currentMoodIndexProvider = currentMoodIndexProvider,
+            timeSecProvider = timeSecProvider,
+            alphaProvider = alphaProvider,
+            primaryColorProvider = primaryColorProvider,
+            secondaryColorProvider = secondaryColorProvider,
+            modifier = modifier,
+        )
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun AgslMoodBackdropCanvas(
+    frameTickProvider: () -> Int,
+    currentMoodIndexProvider: () -> Int,
+    previousMoodIndexProvider: () -> Int,
+    transitionProgressProvider: () -> Float,
+    timeSecProvider: () -> Float,
+    energyProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    alphaProvider: () -> Float,
+    primaryColorProvider: () -> Color,
+    secondaryColorProvider: () -> Color,
+    modifier: Modifier,
+) {
+    val shader = remember { RuntimeShader(MOOD_OVERLAY_AGSL_SHADER) }
+    val nativePaint = remember { Paint().apply { isAntiAlias = true } }
+    val moodLayer = rememberGraphicsLayer()
+    DisposableEffect(Unit) {
+        onDispose { nativePaint.shader = null }
+    }
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        val vis = alphaProvider().coerceIn(0f, 1f)
+        if (vis <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val pri = primaryColorProvider()
+        val sec = secondaryColorProvider()
+        val hi = lerp(pri, Color.White, 0.72f)
+        val t = timeSecProvider()
+        val energy = energyProvider()
+        val bassP = bassPulseProvider()
+        val highP = highPulseProvider()
+        val mix = transitionProgressProvider().coerceIn(0f, 1f)
+        val curIdx = currentMoodIndexProvider()
+        val prevIdx = previousMoodIndexProvider()
+
+        val scaledW = (size.width * 0.42f).roundToInt().coerceAtLeast(1)
+        val scaledH = (size.height * 0.42f).roundToInt().coerceAtLeast(1)
+        val sw = scaledW.toFloat()
+        val sh = scaledH.toFloat()
+
+        moodLayer.record(size = IntSize(scaledW, scaledH)) {
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                if (mix < 0.999f && prevIdx != curIdx) {
+                    shader.setFloatUniform("u_res", sw, sh)
+                    shader.setFloatUniform("u_mode", prevIdx.toFloat())
+                    shader.setFloatUniform("u_time", t)
+                    shader.setFloatUniform("u_energy", energy)
+                    shader.setFloatUniform("u_bassP", bassP)
+                    shader.setFloatUniform("u_highP", highP)
+                    shader.setFloatUniform("u_alpha", vis * (1f - mix))
+                    shader.setFloatUniform("u_pri", pri.red, pri.green, pri.blue)
+                    shader.setFloatUniform("u_sec", sec.red, sec.green, sec.blue)
+                    shader.setFloatUniform("u_hi", hi.red, hi.green, hi.blue)
+                    nativePaint.shader = shader
+                    nc.drawRect(0f, 0f, sw, sh, nativePaint)
+                }
+                shader.setFloatUniform("u_res", sw, sh)
+                shader.setFloatUniform("u_mode", curIdx.toFloat())
+                shader.setFloatUniform("u_time", t)
+                shader.setFloatUniform("u_energy", energy)
+                shader.setFloatUniform("u_bassP", bassP)
+                shader.setFloatUniform("u_highP", highP)
+                shader.setFloatUniform("u_alpha", vis * mix)
+                shader.setFloatUniform("u_pri", pri.red, pri.green, pri.blue)
+                shader.setFloatUniform("u_sec", sec.red, sec.green, sec.blue)
+                shader.setFloatUniform("u_hi", hi.red, hi.green, hi.blue)
+                nativePaint.shader = shader
+                nc.drawRect(0f, 0f, sw, sh, nativePaint)
+            }
+        }
+        scale(scaleX = size.width / sw, scaleY = size.height / sh, pivot = Offset.Zero) {
+            drawLayer(moodLayer)
         }
     }
 }

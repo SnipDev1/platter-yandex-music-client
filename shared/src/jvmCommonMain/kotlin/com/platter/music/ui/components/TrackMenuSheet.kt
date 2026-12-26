@@ -1791,25 +1791,27 @@ internal fun TrackLyricsModal(
                                 }
                             }
 
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.56f))
-                                    .border(
-                                        0.8.dp,
-                                        Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.60f),
-                                        CircleShape,
+                            if (uiActions.isDesktop) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.56f))
+                                        .border(
+                                            0.8.dp,
+                                            Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.60f),
+                                            CircleShape,
+                                        )
+                                        .clickable(onClick = triggerDismiss),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = strings.close,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
                                     )
-                                    .clickable(onClick = triggerDismiss),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = strings.close,
-                                    tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                }
                             }
                         }
 

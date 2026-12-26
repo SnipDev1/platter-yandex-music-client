@@ -108,6 +108,8 @@ import com.platter.music.ui.components.computeAuroraHighlightColor
 import com.platter.music.ui.components.drawFallbackVinylDisc
 import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
+import com.platter.music.ui.player.FallbackMoodBackdropCanvas
+import com.platter.music.ui.player.MOOD_OVERLAY_AGSL_SHADER
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
@@ -254,6 +256,7 @@ internal object DesktopShaderCache {
     val holidayRecapAuroraEffect: RuntimeEffect? by lazy { compileShader("holiday_recap_aurora", HOLIDAY_RECAP_AURORA_AGSL) }
     val holidayCrystalVinylEffect: RuntimeEffect? by lazy { compileShader("holiday_crystal_vinyl", HOLIDAY_CRYSTAL_VINYL_AGSL) }
     val holidayDiscFrostEffect: RuntimeEffect? by lazy { compileShader("holiday_disc_frost", HOLIDAY_DISC_FROST_AGSL) }
+    val moodBackdropEffect: RuntimeEffect? by lazy { compileShader("mood_backdrop", MOOD_OVERLAY_AGSL_SHADER) }
 
     private fun compileShader(name: String, sksl: String): RuntimeEffect? = runCatching {
         RuntimeEffect.makeForShader(sksl)
@@ -2298,6 +2301,113 @@ actual fun PlatformHolidayDiscFrostOverlay(
                 center = platterCenter,
                 style = Stroke(width = frostW),
             )
+        }
+    }
+}
+
+@Composable
+actual fun PlatformMoodBackdropCanvas(
+    frameTickProvider: () -> Int,
+    currentMoodIndexProvider: () -> Int,
+    previousMoodIndexProvider: () -> Int,
+    transitionProgressProvider: () -> Float,
+    timeSecProvider: () -> Float,
+    energyProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    alphaProvider: () -> Float,
+    primaryColorProvider: () -> Color,
+    secondaryColorProvider: () -> Color,
+    modifier: Modifier,
+) {
+    val effect = DesktopShaderCache.moodBackdropEffect
+    if (effect == null || desktopSoftwareRenderDetected) {
+        FallbackMoodBackdropCanvas(
+            frameTickProvider = frameTickProvider,
+            currentMoodIndexProvider = currentMoodIndexProvider,
+            timeSecProvider = timeSecProvider,
+            alphaProvider = alphaProvider,
+            primaryColorProvider = primaryColorProvider,
+            secondaryColorProvider = secondaryColorProvider,
+            modifier = modifier,
+        )
+        return
+    }
+    val builder = remember(effect) { RuntimeShaderBuilder(effect) }
+    val skiaPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+    val moodLayer = rememberGraphicsLayer()
+    DisposableEffect(builder, skiaPaint) {
+        onDispose {
+            runCatching { skiaPaint.close() }
+            runCatching { builder.close() }
+        }
+    }
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        val vis = alphaProvider().coerceIn(0f, 1f)
+        if (vis <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val pri = primaryColorProvider()
+        val sec = secondaryColorProvider()
+        val hi = lerp(pri, Color.White, 0.72f)
+        val t = timeSecProvider()
+        val energy = energyProvider()
+        val bassP = bassPulseProvider()
+        val highP = highPulseProvider()
+        val mix = transitionProgressProvider().coerceIn(0f, 1f)
+        val curIdx = currentMoodIndexProvider()
+        val prevIdx = previousMoodIndexProvider()
+
+        val scaledW = (size.width * 0.45f).roundToInt().coerceAtLeast(1)
+        val scaledH = (size.height * 0.45f).roundToInt().coerceAtLeast(1)
+        val sw = scaledW.toFloat()
+        val sh = scaledH.toFloat()
+
+        moodLayer.record(size = IntSize(scaledW, scaledH)) {
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                if (mix < 0.999f && prevIdx != curIdx) {
+                    builder.uniform("u_res", sw, sh)
+                    builder.uniform("u_mode", prevIdx.toFloat())
+                    builder.uniform("u_time", t)
+                    builder.uniform("u_energy", energy)
+                    builder.uniform("u_bassP", bassP)
+                    builder.uniform("u_highP", highP)
+                    builder.uniform("u_alpha", vis * (1f - mix))
+                    builder.uniform("u_pri", pri.red, pri.green, pri.blue)
+                    builder.uniform("u_sec", sec.red, sec.green, sec.blue)
+                    builder.uniform("u_hi", hi.red, hi.green, hi.blue)
+                    val s = builder.makeShader()
+                    try {
+                        skiaPaint.shader = s
+                        nc.drawRect(org.jetbrains.skia.Rect.makeWH(sw, sh), skiaPaint)
+                    } finally {
+                        skiaPaint.shader = null
+                        s.close()
+                    }
+                }
+                builder.uniform("u_res", sw, sh)
+                builder.uniform("u_mode", curIdx.toFloat())
+                builder.uniform("u_time", t)
+                builder.uniform("u_energy", energy)
+                builder.uniform("u_bassP", bassP)
+                builder.uniform("u_highP", highP)
+                builder.uniform("u_alpha", vis * mix)
+                builder.uniform("u_pri", pri.red, pri.green, pri.blue)
+                builder.uniform("u_sec", sec.red, sec.green, sec.blue)
+                builder.uniform("u_hi", hi.red, hi.green, hi.blue)
+                val s = builder.makeShader()
+                try {
+                    skiaPaint.shader = s
+                    nc.drawRect(org.jetbrains.skia.Rect.makeWH(sw, sh), skiaPaint)
+                } finally {
+                    skiaPaint.shader = null
+                    s.close()
+                }
+            }
+        }
+        scale(scaleX = size.width / sw, scaleY = size.height / sh, pivot = Offset.Zero) {
+            drawLayer(moodLayer)
         }
     }
 }

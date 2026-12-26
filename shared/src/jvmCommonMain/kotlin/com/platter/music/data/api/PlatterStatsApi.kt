@@ -271,6 +271,30 @@ data class AsrJobStatusDto(
 )
 
 @Serializable
+data class TrackMoodRequestDto(
+    val title: String = "",
+    val artists: String = "",
+    @SerialName("lyrics_snippet") val lyricsSnippet: String? = null,
+    val bpm: Float? = null,
+    val energy: Float? = null,
+    @SerialName("bass_energy") val bassEnergy: Float? = null,
+    @SerialName("mid_energy") val midEnergy: Float? = null,
+    @SerialName("high_energy") val highEnergy: Float? = null,
+    val dynamism: Float? = null,
+)
+
+@Serializable
+data class TrackMoodResponseDto(
+    @SerialName("track_id") val trackId: String,
+    val mood: String,
+    val valence: Float = 0f,
+    val arousal: Float = 0f,
+    val confidence: Float = 0.5f,
+    val source: String = "heuristic",
+    val model: String? = null,
+)
+
+@Serializable
 data class CloudAlbumStatsDto(
     @SerialName("album_id") val albumId: String,
     val title: String? = null,
@@ -1028,6 +1052,25 @@ class PlatterStatsApi(
             .delete()
             .build()
         runCatching { statsClient.newCall(req).await().close() }
+    }
+
+    suspend fun analyzeTrackMood(
+        jwt: String,
+        trackId: String,
+        payload: TrackMoodRequestDto,
+    ): TrackMoodResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("tracks")
+            .addPathSegment(trackId)
+            .addPathSegment("mood")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
     }
 
     fun resolveMediaUrl(rawUrl: String): String =

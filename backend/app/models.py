@@ -1239,3 +1239,25 @@ class PlaylistTrackPositionIn(BaseModel):
 
 class PlaylistUploadedTracksReorderRequest(BaseModel):
     items: list[PlaylistTrackPositionIn] = Field(default_factory=list, max_length=500)
+
+
+class TrackMoodRequest(BaseModel):
+    title: str = Field(default="", max_length=200)
+    artists: str = Field(default="", max_length=200)
+    lyrics_snippet: str | None = Field(default=None, max_length=2400)
+    bpm: float | None = Field(default=None, ge=0.0, le=300.0)
+    energy: float | None = Field(default=None, ge=0.0, le=1.0)
+    bass_energy: float | None = Field(default=None, ge=0.0, le=1.0)
+    mid_energy: float | None = Field(default=None, ge=0.0, le=1.0)
+    high_energy: float | None = Field(default=None, ge=0.0, le=1.0)
+    dynamism: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class TrackMoodResponse(BaseModel):
+    track_id: str
+    mood: str
+    valence: float = 0.0
+    arousal: float = 0.0
+    confidence: float = 0.5
+    source: str = "heuristic"
+    model: str | None = None

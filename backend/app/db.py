@@ -417,6 +417,17 @@ CREATE TABLE IF NOT EXISTS playlist_uploaded_tracks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_playlist_uploaded_tracks_key_pos ON playlist_uploaded_tracks (playlist_key, position ASC);
+
+CREATE TABLE IF NOT EXISTS track_moods (
+    track_id TEXT PRIMARY KEY,
+    mood TEXT NOT NULL,
+    confidence REAL NOT NULL DEFAULT 0.7,
+    valence REAL NOT NULL DEFAULT 0.0,
+    arousal REAL NOT NULL DEFAULT 0.0,
+    source TEXT NOT NULL,
+    model TEXT,
+    updated_at_ms BIGINT NOT NULL
+);
 """
 
 

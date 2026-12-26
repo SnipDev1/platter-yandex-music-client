@@ -321,6 +321,22 @@ expect fun PlatformHolidayDiscFrostOverlay(
     modifier: Modifier = Modifier,
 )
 
+@Composable
+expect fun PlatformMoodBackdropCanvas(
+    frameTickProvider: () -> Int,
+    currentMoodIndexProvider: () -> Int,
+    previousMoodIndexProvider: () -> Int,
+    transitionProgressProvider: () -> Float,
+    timeSecProvider: () -> Float,
+    energyProvider: () -> Float,
+    bassPulseProvider: () -> Float,
+    highPulseProvider: () -> Float,
+    alphaProvider: () -> Float,
+    primaryColorProvider: () -> Color,
+    secondaryColorProvider: () -> Color,
+    modifier: Modifier = Modifier,
+)
+
 expect fun tracksKeyboardShortcutFocus(): Boolean
 
 enum class DesktopShortcutAction {

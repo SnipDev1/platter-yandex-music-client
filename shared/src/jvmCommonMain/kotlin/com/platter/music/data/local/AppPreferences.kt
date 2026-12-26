@@ -55,6 +55,7 @@ data class AppSettings(
     val autoPreloadWifiOnly: Boolean = false,
     val holidayThemeEnabled: Boolean = true,
     val holidayBlizzardIntroSeen: Boolean = false,
+    val moodBackgroundEffectsEnabled: Boolean = false,
     val accountInfo: AccountInfo? = null,
 )
 
@@ -166,6 +167,11 @@ class AppPreferences(
     fun setHolidayBlizzardIntroSeen(seen: Boolean) {
         store.putBoolean(KEY_HOLIDAY_BLIZZARD_INTRO_SEEN, seen)
         _settings.update { it.copy(holidayBlizzardIntroSeen = seen) }
+    }
+
+    fun setMoodBackgroundEffectsEnabled(enabled: Boolean) {
+        store.putBoolean(KEY_MOOD_BACKGROUND_EFFECTS_ENABLED, enabled)
+        _settings.update { it.copy(moodBackgroundEffectsEnabled = enabled) }
     }
 
     fun setAccountInfo(info: AccountInfo?) {
@@ -507,6 +513,7 @@ class AppPreferences(
             autoPreloadWifiOnly = store.getBoolean(KEY_AUTO_PRELOAD_WIFI_ONLY, false),
             holidayThemeEnabled = store.getBoolean(KEY_HOLIDAY_THEME_ENABLED, true),
             holidayBlizzardIntroSeen = store.getBoolean(KEY_HOLIDAY_BLIZZARD_INTRO_SEEN, false),
+            moodBackgroundEffectsEnabled = store.getBoolean(KEY_MOOD_BACKGROUND_EFFECTS_ENABLED, false),
             accountInfo = account,
         )
     }
@@ -544,6 +551,7 @@ class AppPreferences(
         const val KEY_AUTO_PRELOAD_WIFI_ONLY = "auto_preload_wifi_only"
         const val KEY_HOLIDAY_THEME_ENABLED = "holiday_theme_enabled"
         const val KEY_HOLIDAY_BLIZZARD_INTRO_SEEN = "holiday_blizzard_intro_seen"
+        const val KEY_MOOD_BACKGROUND_EFFECTS_ENABLED = "mood_background_effects_enabled"
         const val KEY_DESKTOP_VOLUME_PERMIL = "desktop_volume_permil"
         const val KEY_CHAT_DRAFTS = "chat_drafts_json"
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"
