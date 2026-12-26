@@ -36,6 +36,20 @@ class ScrubAudioBuffer(
     var liveRhythm: AudioRhythmSnapshot = AudioRhythmSnapshot.ZERO
         private set
 
+    /** Dynamic output pipeline delay (e.g., Bluetooth A2DP ~190ms, wired ~20ms) for visualizer sync. */
+    @Volatile
+    var outputLatencyMs: Int = 0
+        private set
+
+    private val rhythmTimesNs = LongArray(RHYTHM_DELAY_SLOTS)
+    private val rhythmSnapshots = Array(RHYTHM_DELAY_SLOTS) { AudioRhythmSnapshot.ZERO }
+    private var rhythmWriteIdx: Int = 0
+    private var rhythmCount: Int = 0
+
+    fun setOutputLatencyMs(latencyMs: Int) {
+        outputLatencyMs = latencyMs.coerceIn(0, MAX_OUTPUT_LATENCY_MS)
+    }
+
     /** Gates heavy 512-pt FFT + tempo autocorrelation when full player visualizers aren't visible. */
     @Volatile
     var fullRhythmEnabled: Boolean = true
@@ -48,7 +62,57 @@ class ScrubAudioBuffer(
     private var validCount: Int = 0
     private var latestEndMs: Long = 0L
 
-    fun updateRhythm(snapshot: AudioRhythmSnapshot) {
+    @Synchronized
+    fun clearRhythmDelay() {
+        rhythmWriteIdx = 0
+        rhythmCount = 0
+        liveRhythm = AudioRhythmSnapshot.ZERO
+        liveAudioEnergy = 0f
+        liveBeatPulse = 0f
+    }
+
+    private fun lookupDelayedLocked(nowNs: Long): AudioRhythmSnapshot {
+        val count = rhythmCount
+        if (count <= 0) return liveRhythm
+        val targetNs = nowNs - outputLatencyMs.toLong() * 1_000_000L
+        var idx = rhythmWriteIdx - 1
+        if (idx < 0) idx += RHYTHM_DELAY_SLOTS
+        var oldest = AudioRhythmSnapshot.ZERO
+        for (step in 0 until count) {
+            val snap = rhythmSnapshots[idx]
+            oldest = snap
+            if (rhythmTimesNs[idx] <= targetNs) {
+                return snap
+            }
+            idx--
+            if (idx < 0) idx += RHYTHM_DELAY_SLOTS
+        }
+        return oldest
+    }
+
+    fun currentRhythm(nowNs: Long = System.nanoTime()): AudioRhythmSnapshot {
+        if (outputLatencyMs <= 0) return liveRhythm
+        return synchronized(this) { lookupDelayedLocked(nowNs) }
+    }
+
+    fun currentAudioEnergy(nowNs: Long = System.nanoTime()): Float =
+        if (outputLatencyMs <= 0) liveAudioEnergy else currentRhythm(nowNs).energy.coerceIn(0f, 1f)
+
+    fun currentBeatPulse(nowNs: Long = System.nanoTime()): Float {
+        if (outputLatencyMs <= 0) return liveBeatPulse
+        val snap = currentRhythm(nowNs)
+        return maxOf(snap.bassPulse, snap.midPulse * 0.65f).coerceIn(0f, 1f)
+    }
+
+    fun updateRhythm(snapshot: AudioRhythmSnapshot, nowNs: Long = System.nanoTime()) {
+        synchronized(this) {
+            rhythmTimesNs[rhythmWriteIdx] = nowNs
+            rhythmSnapshots[rhythmWriteIdx] = snapshot
+            rhythmWriteIdx = (rhythmWriteIdx + 1) and RHYTHM_DELAY_MASK
+            if (rhythmCount < RHYTHM_DELAY_SLOTS) rhythmCount++
+        }
+        // Keep live* fields immediately reflecting the newest decoded snapshot;
+        // UI visualizers read latency-compensated values via currentRhythm()/currentAudioEnergy()/currentBeatPulse().
         liveRhythm = snapshot
         liveAudioEnergy = snapshot.energy.coerceIn(0f, 1f)
         liveBeatPulse = maxOf(snapshot.bassPulse, snapshot.midPulse * 0.65f).coerceIn(0f, 1f)
@@ -57,6 +121,10 @@ class ScrubAudioBuffer(
     fun updateAudioMetrics(energy: Float, beat: Float) {
         val e = energy.coerceIn(0f, 1f)
         val b = beat.coerceIn(0f, 1f)
+        if (e == 0f && b == 0f) {
+            clearRhythmDelay()
+            return
+        }
         liveAudioEnergy = e
         liveBeatPulse = b
         liveRhythm = AudioRhythmSnapshot(
@@ -76,6 +144,8 @@ class ScrubAudioBuffer(
         this.liveAudioEnergy = 0f
         this.liveBeatPulse = 0f
         this.liveRhythm = AudioRhythmSnapshot.ZERO
+        this.rhythmWriteIdx = 0
+        this.rhythmCount = 0
     }
 
     @Synchronized
@@ -184,5 +254,8 @@ class ScrubAudioBuffer(
 
     companion object {
         const val DEFAULT_CAPACITY_SAMPLES = 44_100 * 16
+        const val MAX_OUTPUT_LATENCY_MS = 600
+        private const val RHYTHM_DELAY_SLOTS = 64
+        private const val RHYTHM_DELAY_MASK = RHYTHM_DELAY_SLOTS - 1
     }
 }

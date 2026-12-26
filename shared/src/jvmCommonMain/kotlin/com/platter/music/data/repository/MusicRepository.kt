@@ -2690,6 +2690,8 @@ class MusicRepository(
         }
     }
 
+    fun getCachedGroqMood(trackId: String): com.platter.music.domain.model.TrackMoodResult? = groqMoodCache[trackId]
+
     suspend fun resolveTrackMood(
         track: Track,
         lyricsSnippet: String,

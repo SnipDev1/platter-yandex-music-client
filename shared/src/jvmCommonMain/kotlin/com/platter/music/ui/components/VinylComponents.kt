@@ -306,48 +306,54 @@ fun FloatingHeartsOverlay(
         }
     }
 
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
     val animationsActive = LocalPlatterAnimationsActive.current && active
-    var timeSec by remember { mutableFloatStateOf(0f) }
-    var smoothedBeat by remember { mutableFloatStateOf(0f) }
+    val clockState = remember { floatArrayOf(0f, 0f) }
+    var frameTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val sizePx = remember(particles, density) { FloatArray(particles.size) { particles[it].sizeDp * density } }
+    val swayPx = remember(particles, density) { FloatArray(particles.size) { particles[it].swayDp * density } }
     LaunchedEffect(animationsActive) {
         if (!animationsActive) return@LaunchedEffect
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
-                if (lastNanos != 0L && (nanos - lastNanos) < 30_000_000L) return@withFrameNanos
                 val deltaNanos = if (lastNanos == 0L) 16_000_000L else (nanos - lastNanos)
                 val dt = (deltaNanos / 1_000_000_000.0f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
-                timeSec = advanceFloatingHeartClockSec(timeSec, deltaNanos)
+                clockState[0] = advanceFloatingHeartClockSec(clockState[0], deltaNanos)
                 val rawBeat = beatProvider().coerceIn(0f, 1f)
-                val rate = if (rawBeat > smoothedBeat) 32f else 6.5f
-                smoothedBeat = smoothExp(smoothedBeat, rawBeat, ratePerSec = rate, dtSec = dt)
+                val rate = if (rawBeat > clockState[1]) 32f else 6.5f
+                clockState[1] = smoothExp(clockState[1], rawBeat, ratePerSec = rate, dtSec = dt)
+                frameTick++
             }
         }
     }
 
     Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTick
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
-        val t = timeSec
-        val beat = smoothedBeat
+        val t = clockState[0]
+        val beat = clockState[1]
         val beatScale = 1f + beat * 0.22f
         val beatAlpha = 1f + beat * 0.45f
-        particles.forEach { p ->
+        for (i in particles.indices) {
+            val p = particles[i]
             val life = (p.phase + t * p.speed) % 1f
             val fadeIn = (life / 0.18f).coerceIn(0f, 1f)
             val fadeOut = ((1f - life) / 0.26f).coerceIn(0f, 1f)
             val alpha = (fadeIn * fadeOut * p.peakAlpha * intensity * beatAlpha).coerceIn(0f, 0.78f)
-            if (alpha <= 0.008f) return@forEach
+            if (alpha <= 0.008f) continue
 
-            val cx = w * p.xFrac + sin(t * p.swayFreq + p.phase * 6.28f) * p.swayDp.dp.toPx()
+            val cx = w * p.xFrac + sin(t * p.swayFreq + p.phase * 6.28f) * swayPx[i]
             val cy = if (fallFromTop) {
                 h * (-0.06f + life * 1.14f)
             } else {
                 h * (1.06f - life * 1.14f)
             }
-            val halfSize = (p.sizeDp.dp.toPx() * (0.88f + 0.18f * life) * beatScale) * 0.5f
+            val halfSize = (sizePx[i] * (0.88f + 0.18f * life) * beatScale) * 0.5f
             val tilt = sin(t * p.swayFreq * 0.8f + p.phase * 4f) * p.maxTiltDeg
 
             withTransform({
@@ -357,7 +363,7 @@ fun FloatingHeartsOverlay(
             }) {
                 drawPath(
                     path = heartPath,
-                    color = Color(0xFFFF6CA8).copy(alpha = alpha * 0.28f),
+                    color = HEART_GLOW_COLOR.copy(alpha = alpha * 0.28f),
                 )
             }
             withTransform({
@@ -367,12 +373,15 @@ fun FloatingHeartsOverlay(
             }) {
                 drawPath(
                     path = heartPath,
-                    color = Color(0xFFFF4D8D).copy(alpha = alpha),
+                    color = HEART_CORE_COLOR.copy(alpha = alpha),
                 )
             }
         }
     }
 }
+
+private val HEART_GLOW_COLOR = Color(0xFFFF6CA8)
+private val HEART_CORE_COLOR = Color(0xFFFF4D8D)
 
 /**
  * Crisp arrow-into-open-tray vector icon matching the offline downloaded track visual.

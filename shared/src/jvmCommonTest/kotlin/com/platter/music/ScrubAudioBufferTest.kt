@@ -104,4 +104,32 @@ class ScrubAudioBufferTest {
         assertNull(buffer.sampleAtTimelineMs(95.0))
         assertTrue(buffer.hasAudioNear(5_095L))
     }
+
+    @Test
+    fun `rhythm delay line compensates output latency and preserves setting on reset`() {
+        val buffer = ScrubAudioBuffer(capacitySamples = 128)
+        buffer.setOutputLatencyMs(200)
+        val t0 = 1_000_000_000L
+        val quiet = AudioRhythmSnapshot(energy = 0.10f, bassPulse = 0.05f)
+        val loud = AudioRhythmSnapshot(energy = 0.90f, bassPulse = 0.85f)
+
+        buffer.updateRhythm(quiet, nowNs = t0)
+        buffer.updateRhythm(loud, nowNs = t0 + 180_000_000L)
+
+        // At t0 + 250ms, delayed read targets t0 + 50ms -> still quiet!
+        assertEquals(0.10f, buffer.currentAudioEnergy(t0 + 250_000_000L), 0.001f)
+        // At t0 + 390ms, delayed read targets t0 + 190ms -> now loud!
+        assertEquals(0.90f, buffer.currentAudioEnergy(t0 + 390_000_000L), 0.001f)
+        assertEquals(0.85f, buffer.currentBeatPulse(t0 + 390_000_000L), 0.001f)
+
+        // reset() drops stale delayed beats but keeps dynamic Bluetooth latency calibration
+        buffer.reset(trackId = "next_track")
+        assertEquals(200, buffer.outputLatencyMs)
+        assertEquals(0.0f, buffer.currentAudioEnergy(t0 + 390_000_000L), 0.001f)
+
+        // Zero-latency mode passes straight through
+        buffer.setOutputLatencyMs(0)
+        buffer.updateRhythm(loud, nowNs = t0 + 500_000_000L)
+        assertEquals(0.90f, buffer.currentAudioEnergy(t0 + 500_000_000L), 0.001f)
+    }
 }

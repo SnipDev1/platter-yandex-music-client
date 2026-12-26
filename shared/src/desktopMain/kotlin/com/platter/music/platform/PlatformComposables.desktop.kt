@@ -2308,13 +2308,13 @@ actual fun PlatformHolidayDiscFrostOverlay(
 @Composable
 actual fun PlatformMoodBackdropCanvas(
     frameTickProvider: () -> Int,
-    currentMoodIndexProvider: () -> Int,
-    previousMoodIndexProvider: () -> Int,
-    transitionProgressProvider: () -> Float,
+    slotCountProvider: () -> Int,
+    slotMoodsProvider: () -> IntArray,
+    slotWeightsProvider: () -> FloatArray,
+    slotHighPulsesProvider: () -> FloatArray,
     timeSecProvider: () -> Float,
     energyProvider: () -> Float,
     bassPulseProvider: () -> Float,
-    highPulseProvider: () -> Float,
     alphaProvider: () -> Float,
     primaryColorProvider: () -> Color,
     secondaryColorProvider: () -> Color,
@@ -2324,7 +2324,9 @@ actual fun PlatformMoodBackdropCanvas(
     if (effect == null || desktopSoftwareRenderDetected) {
         FallbackMoodBackdropCanvas(
             frameTickProvider = frameTickProvider,
-            currentMoodIndexProvider = currentMoodIndexProvider,
+            slotMoodsProvider = slotMoodsProvider,
+            slotWeightsProvider = slotWeightsProvider,
+            slotCountProvider = slotCountProvider,
             timeSecProvider = timeSecProvider,
             alphaProvider = alphaProvider,
             primaryColorProvider = primaryColorProvider,
@@ -2346,35 +2348,38 @@ actual fun PlatformMoodBackdropCanvas(
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTickProvider()
         val vis = alphaProvider().coerceIn(0f, 1f)
-        if (vis <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val count = slotCountProvider()
+        if (vis <= 0.01f || count <= 0 || size.width <= 1f || size.height <= 1f) return@Canvas
+        val moods = slotMoodsProvider()
+        val weights = slotWeightsProvider()
+        val highs = slotHighPulsesProvider()
         val pri = primaryColorProvider()
         val sec = secondaryColorProvider()
         val hi = lerp(pri, Color.White, 0.72f)
         val t = timeSecProvider()
         val energy = energyProvider()
         val bassP = bassPulseProvider()
-        val highP = highPulseProvider()
-        val mix = transitionProgressProvider().coerceIn(0f, 1f)
-        val curIdx = currentMoodIndexProvider()
-        val prevIdx = previousMoodIndexProvider()
 
-        val resScale = if (curIdx == 0) 0.42f else 0.30f
-        val scaledW = (size.width * resScale).roundToInt().coerceAtLeast(1)
-        val scaledH = (size.height * resScale).roundToInt().coerceAtLeast(1)
+        val scaledW = (size.width * 0.22f).roundToInt().coerceAtLeast(1)
+        val scaledH = (size.height * 0.22f).roundToInt().coerceAtLeast(1)
         val sw = scaledW.toFloat()
         val sh = scaledH.toFloat()
 
         moodLayer.record(size = IntSize(scaledW, scaledH)) {
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
-                if (mix < 0.999f && prevIdx != curIdx) {
+                var drawn = 0
+                for (i in 0 until count) {
+                    val w = weights[i]
+                    if (w <= 0.005f || moods[i] < 0) continue
+                    skiaPaint.blendMode = if (drawn == 0) org.jetbrains.skia.BlendMode.SRC_OVER else org.jetbrains.skia.BlendMode.PLUS
                     builder.uniform("u_res", sw, sh)
-                    builder.uniform("u_mode", prevIdx.toFloat())
+                    builder.uniform("u_mode", moods[i].toFloat())
                     builder.uniform("u_time", t)
                     builder.uniform("u_energy", energy)
                     builder.uniform("u_bassP", bassP)
-                    builder.uniform("u_highP", highP)
-                    builder.uniform("u_alpha", vis * (1f - mix))
+                    builder.uniform("u_highP", highs[i])
+                    builder.uniform("u_alpha", vis * w)
                     builder.uniform("u_pri", pri.red, pri.green, pri.blue)
                     builder.uniform("u_sec", sec.red, sec.green, sec.blue)
                     builder.uniform("u_hi", hi.red, hi.green, hi.blue)
@@ -2386,25 +2391,9 @@ actual fun PlatformMoodBackdropCanvas(
                         skiaPaint.shader = null
                         s.close()
                     }
+                    drawn++
                 }
-                builder.uniform("u_res", sw, sh)
-                builder.uniform("u_mode", curIdx.toFloat())
-                builder.uniform("u_time", t)
-                builder.uniform("u_energy", energy)
-                builder.uniform("u_bassP", bassP)
-                builder.uniform("u_highP", highP)
-                builder.uniform("u_alpha", vis * mix)
-                builder.uniform("u_pri", pri.red, pri.green, pri.blue)
-                builder.uniform("u_sec", sec.red, sec.green, sec.blue)
-                builder.uniform("u_hi", hi.red, hi.green, hi.blue)
-                val s = builder.makeShader()
-                try {
-                    skiaPaint.shader = s
-                    nc.drawRect(org.jetbrains.skia.Rect.makeWH(sw, sh), skiaPaint)
-                } finally {
-                    skiaPaint.shader = null
-                    s.close()
-                }
+                skiaPaint.blendMode = org.jetbrains.skia.BlendMode.SRC_OVER
             }
         }
         scale(scaleX = size.width / sw, scaleY = size.height / sh, pivot = Offset.Zero) {

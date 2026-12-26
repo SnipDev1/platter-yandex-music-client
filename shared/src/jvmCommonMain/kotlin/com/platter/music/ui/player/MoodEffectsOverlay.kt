@@ -43,7 +43,6 @@ import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformMoodBackdropCanvas
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
@@ -51,10 +50,11 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Single-pass premultiplied-alpha atmospheric overlay shader for the 10 track moods.
- * Keeps underlying cover-derived accent colors intact. Uses 2-octave fBm + detailed
- * teardrop wet-window raindrop optics (hero sliding drops + rivulet micro-beads).
- * Zero loops, zero recursion, AGSL + SkSL compatible.
+ * Ultra-light premultiplied-alpha atmospheric overlay shader for the 10 track moods.
+ * - Uses overflow-safe Dave Hoskins hash21 (Adreno/Mali fp16 safe) + bilinear vnoise.
+ * - Evaluates noise strictly inside the active uniform branch.
+ * - Includes anti-banding dither so 8-bit dark OLED gradients stay silky smooth at 0.22x.
+ * - Designed for exact convex BlendMode.Plus crossfading across a 3-slot fade pool.
  */
 const val MOOD_OVERLAY_AGSL_SHADER: String = """
     uniform float2 u_res;
@@ -70,249 +70,180 @@ const val MOOD_OVERLAY_AGSL_SHADER: String = """
 
     float sq(float x) { return x * x; }
     float hash21(float2 p) {
-        p = fract(p * float2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
+        float3 p3 = fract(float3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
     }
-    float3 mod289_3(float3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-    float2 mod289_2(float2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-    float3 permute_3(float3 x) { return mod289_3(((x * 34.0) + 10.0) * x); }
-    float snoise(float2 v) {
-        const float C_x = 0.211324865405187;
-        const float C_y = 0.366025403784439;
-        const float C_z = -0.577350269189626;
-        const float C_w = 0.024390243902439;
-        float2 i = floor(v + dot(v, float2(C_y, C_y)));
-        float2 x0 = v - i + dot(i, float2(C_x, C_x));
-        float2 i1 = (x0.x > x0.y) ? float2(1.0, 0.0) : float2(0.0, 1.0);
-        float4 x12 = float4(x0.x, x0.y, x0.x, x0.y) + float4(C_x, C_x, C_z, C_z);
-        x12.xy -= i1;
-        i = mod289_2(i);
-        float3 p = permute_3(permute_3(i.y + float3(0.0, i1.y, 1.0)) + i.x + float3(0.0, i1.x, 1.0));
-        float3 m = max(0.5 - float3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
-        m = m * m;
-        m = m * m;
-        float3 x = 2.0 * fract(p * C_w) - 1.0;
-        float3 h = abs(x) - 0.5;
-        float3 ox = floor(x + 0.5);
-        float3 a0 = x - ox;
-        m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
-        float3 g;
-        g.x = a0.x * x0.x + h.x * x0.y;
-        g.yz = a0.yz * x12.xz + h.yz * x12.yw;
-        return 130.0 * dot(m, g);
+    float vnoise(float2 p) {
+        float2 i = floor(p);
+        float2 f = fract(p);
+        float2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + float2(1.0, 0.0));
+        float c = hash21(i + float2(0.0, 1.0));
+        float d = hash21(i + float2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
     }
-    float fbm2(float2 p) {
-        float v = 0.64 * (snoise(p) * 0.5 + 0.5);
-        v += 0.36 * (snoise(p * 2.07 + float2(4.1, -2.3)) * 0.5 + 0.5);
-        return clamp(v, 0.0, 1.0);
-    }
-    // Returns float3(nx, ny, trailBead) for downward-sliding glass droplets & glistening rivulets.
-    float3 rainGlassDrop(float2 uv, float scaleX, float scaleY, float seed, float fallRate, float t) {
-        float2 st = float2(uv.x * scaleX + seed, uv.y * scaleY - t * fallRate + seed * 0.7);
-        float2 id = floor(st);
-        float2 gv = fract(st) - 0.5;
-        float h = hash21(id + seed);
-        float h2 = hash21(id * 2.31 + seed * 1.7);
-        if (h < 0.36) return float3(0.0);
-
-        float meander = sin((id.y + gv.y) * 2.6 + h * 18.0) * 0.04;
-        float xOff = (h2 - 0.5) * 0.50 + meander;
-        float yOff = (h - 0.5) * 0.38;
-        float2 d = gv - float2(xOff, yOff);
-
-        // Tapered teardrop profile (wider bottom belly, narrower upper neck)
-        float rad = 0.075 + 0.090 * h2;
-        float belly = 1.0 + clamp(d.y / max(rad, 0.001), -1.0, 1.0) * 0.24;
-        float2 td = float2(d.x / max(belly, 0.45), d.y * 0.74);
-        float dist = length(td);
-        if (dist < rad) {
-            float nz = sqrt(max(0.0, 1.0 - sq(dist / max(rad, 0.001))));
-            return float3((td / max(rad, 0.001)) * nz, 0.0);
-        }
-
-        // Glistening vertical wet trail + residual micro-beads above hero drops
-        if (h > 0.70 && gv.y < yOff && gv.y > -0.50) {
-            float trailX = xOff + sin(gv.y * 12.0 + h * 9.0) * 0.015;
-            float dx = abs(gv.x - trailX);
-            float fade = clamp(1.0 - (yOff - gv.y) * 1.15, 0.0, 1.0);
-            float beadCell = fract(gv.y * 6.5 + h2 * 5.0) - 0.5;
-            float beadDist = length(float2((gv.x - trailX) * 1.15, beadCell * 0.16));
-            float beadR = rad * (0.28 + 0.16 * hash21(id + floor(gv.y * 6.5)));
-            if (beadDist < beadR && fade > 0.1) {
-                float bnz = sqrt(max(0.0, 1.0 - sq(beadDist / max(beadR, 0.001))));
-                return float3((gv.x - trailX) / max(beadR, 0.001) * bnz * 0.72, beadCell * 0.35, fade * 0.65);
-            }
-            float tw = rad * 0.18 * fade;
-            if (dx < tw) {
-                return float3((gv.x - trailX) / max(tw, 0.001) * 0.26, 0.08, fade * 0.28);
-            }
-        }
-        return float3(0.0);
+    float vfbm2(float2 p) {
+        return 0.65 * vnoise(p) + 0.35 * vnoise(p * 2.03 + float2(3.7, -1.9));
     }
 
     half4 main(float2 fc) {
         float2 uv = fc / max(u_res, float2(1.0));
         float aspect = u_res.x / max(u_res.y, 1.0);
         float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.45);
-        float dC = length(p);
+        float dC2 = dot(p, p);
         float t = u_time;
-
-        float n1 = fbm2(uv * float2(2.6, 2.2) + float2(t * 0.022, -t * 0.014));
-        float n2 = fbm2(uv * float2(4.4, 3.6) + float2(n1 * 1.05 - t * 0.016, -n1 * 0.75 + t * 0.015));
 
         float3 col = float3(0.0);
         float a = 0.0;
 
         if (u_mode < 0.5) {
-            // 01 Melancholic Rain: misted wet window + distant blurred lights + detailed sliding drops on flanks
-            float mist = smoothstep(0.24, 1.0, uv.y) * (0.35 + 0.65 * n2);
+            // 01 Melancholic Rain: condensation mist + distant blurred street bokeh (crisp drops via native sprite atlas)
+            float n = vfbm2(uv * float2(3.2, 2.8) + float2(t * 0.025, -t * 0.018));
+            float mist = smoothstep(0.20, 1.0, uv.y) * (0.38 + 0.62 * n);
             float b1 = exp(-dot(uv - float2(0.16, 0.62), uv - float2(0.16, 0.62)) * 8.5);
             float b2 = exp(-dot(uv - float2(0.84, 0.56), uv - float2(0.84, 0.56)) * 9.5);
             float b3 = exp(-dot(uv - float2(0.30, 0.79), uv - float2(0.30, 0.79)) * 13.5);
-            col += u_pri * (0.24 * mist + 0.26 * b1);
-            col += mix(u_sec, float3(1.0, 0.74, 0.42), 0.36) * (0.22 * b2 + 0.16 * b3);
-            col += u_hi * 0.08 * exp(-sq(uv.y - 0.08) * 12.0) * (0.5 + 0.5 * n1);
-            a = clamp(0.15 * mist + 0.22 * (b1 + b2) + 0.07 * n2, 0.0, 0.48);
-
-            // Concentrate sliding glass drops along the left/right window edges so the disc stays crisp
-            float sideMask = smoothstep(0.14, 0.46, abs(uv.x - 0.5) * 2.0) * 0.94 + 0.08;
-            float2 aUv = float2(uv.x * aspect, uv.y);
-            float3 g1 = rainGlassDrop(aUv, 4.6, 3.6, 1.3, 0.16, t);
-            float3 g2 = rainGlassDrop(aUv, 8.8, 7.2, 7.9, 0.07, t);
-            float3 g3 = rainGlassDrop(aUv, 15.0, 12.5, 19.1, 0.0, t);
-            float2 dn = (g1.xy + g2.xy * 0.72 + g3.xy * 0.46) * sideMask;
-            float trailGlow = max(g1.z, g2.z * 0.7) * sideMask;
-            float mag = length(dn);
-            if (mag > 0.015 || trailGlow > 0.01) {
-                float2 nn = mag > 0.001 ? (dn / mag) : float2(0.0, -1.0);
-                float spec = pow(max(0.0, dot(nn, normalize(float2(-0.52, -0.78)))), 9.0) * smoothstep(0.24, 1.0, mag);
-                float botC = pow(max(0.0, dot(nn, normalize(float2(0.22, 0.94)))), 4.0) * smoothstep(0.32, 1.0, mag);
-                float rim = smoothstep(0.68, 1.05, mag) * 0.30;
-                col += u_hi * (spec * 0.95 + botC * 0.38 + trailGlow * 0.22) + u_pri * (rim * 0.55 + trailGlow * 0.14);
-                a = max(a, clamp(mag * 0.34 + spec * 0.74 + trailGlow * 0.24, 0.0, 0.76));
-            }
+            float b4 = exp(-dot(uv - float2(0.72, 0.74), uv - float2(0.72, 0.74)) * 11.5);
+            col += u_pri * (0.26 * mist + 0.28 * b1 + 0.16 * b4);
+            col += mix(u_sec, float3(1.0, 0.74, 0.42), 0.40) * (0.24 * b2 + 0.18 * b3);
+            col += u_hi * 0.09 * exp(-sq(uv.y - 0.08) * 10.0) * (0.5 + 0.5 * n);
+            a = clamp(0.18 * mist + 0.24 * (b1 + b2) + 0.08 * (b3 + b4), 0.0, 0.50);
         } else if (u_mode < 1.5) {
             // 02 Nostalgic Golden Hour: cloud-occluded crepuscular sun shafts + warm horizon
+            float n = vnoise(uv * float2(2.6, 2.2) + float2(t * 0.02, -t * 0.01));
             float horiz = exp(-sq((uv.y - 0.64) * 3.4));
             float2 sunOff = float2(-0.62 * aspect, -0.34);
             float2 ds = p - sunOff;
             float dSun = length(ds);
             float ang = atan(ds.y, ds.x);
-            float occ = fbm2(float2(ang * 3.1 + 1.4 + t * 0.025, 1.8));
-            float shaft = pow(max(0.0, occ * 1.32 - 0.35), 1.85) * exp(-dSun * 0.95) * smoothstep(0.0, 0.55, uv.x + 0.25);
-            float anam = exp(-sq((uv.y - 0.20) * 18.0)) * exp(-sq((uv.x - 0.22) * 1.8));
-            float warm = 0.52 + 0.48 * u_energy;
+            float occ = vfbm2(float2(ang * 3.2 + 1.4 + t * 0.025, 1.8));
+            float shaft = sq(max(0.0, occ * 1.28 - 0.34)) * exp(-dSun * 0.90) * smoothstep(0.0, 0.55, uv.x + 0.25);
+            float anam = exp(-sq((uv.y - 0.20) * 17.0)) * exp(-sq((uv.x - 0.22) * 1.8));
+            float warm = 0.62 + 0.38 * u_energy;
             float3 warmPri = mix(u_pri, float3(0.96, 0.62, 0.14), 0.38);
             float3 warmSec = mix(u_sec, float3(0.98, 0.48, 0.52), 0.30);
-            col += warmPri * (0.44 * exp(-dSun * 1.35) + 0.40 * shaft * warm + 0.19 * horiz);
-            col += warmSec * (0.22 * horiz * (0.4 + 0.6 * n1));
-            col += u_hi * (0.20 * exp(-dSun * 2.5) + 0.24 * anam * (0.7 + 0.3 * u_highP));
-            a = clamp(0.26 * exp(-dSun * 1.3) + 0.38 * shaft + 0.20 * horiz + 0.18 * anam, 0.0, 0.58);
+            col += warmPri * (0.48 * exp(-dSun * 1.32) + 0.44 * shaft * warm + 0.20 * horiz);
+            col += warmSec * (0.24 * horiz * (0.4 + 0.6 * n));
+            col += u_hi * (0.24 * exp(-dSun * 2.4) + 0.26 * anam * (0.72 + 0.28 * u_highP));
+            a = clamp(0.28 * exp(-dSun * 1.25) + 0.40 * shaft + 0.20 * horiz + 0.18 * anam, 0.0, 0.60);
         } else if (u_mode < 2.5) {
             // 03 Euphoric Electric: crossing volumetric concert stage beams through haze
-            float sway = sin(t * 0.55) * 0.09;
+            float haze = 0.44 + 0.56 * vnoise(uv * float2(3.8, 3.0) + float2(-t * 0.04, t * 0.02));
+            float sway = sin(t * 0.52) * 0.085;
             float b1 = exp(-sq((uv.x - (0.14 + sway + uv.y * 0.52)) * 6.0)) * (1.0 - smoothstep(0.15, 1.0, uv.y) * 0.42);
             float b2 = exp(-sq((uv.x - (0.86 - sway - uv.y * 0.48)) * 5.8)) * (1.0 - smoothstep(0.15, 1.0, uv.y) * 0.42);
             float b3 = exp(-sq((uv.x - (0.50 + sway * 0.6 + (uv.y - 0.1) * 0.20)) * 7.8)) * (1.0 - uv.y * 0.65);
-            float haze = 0.40 + 0.60 * n2;
-            float pulse = 0.74 + 0.48 * u_bassP;
+            float pulse = 0.78 + 0.42 * u_bassP;
             col += u_pri * (0.46 * b1 * haze + 0.20 * b3 * haze) * pulse;
-            col += u_sec * (0.46 * b2 * haze + 0.18 * exp(-sq((uv.y - 0.92) * 4.2)) * n1) * pulse;
-            col += u_hi * (0.18 * (b1 + b2) * exp(-sq(uv.y - 0.42) * 4.2) * (0.5 + 0.5 * u_highP));
+            col += u_sec * (0.46 * b2 * haze + 0.18 * exp(-sq((uv.y - 0.92) * 4.2))) * pulse;
+            col += u_hi * (0.18 * (b1 + b2) * exp(-sq(uv.y - 0.42) * 4.2) * (0.55 + 0.45 * u_highP));
             a = clamp((b1 + b2) * haze * 0.42 * pulse + b3 * 0.20, 0.0, 0.64);
         } else if (u_mode < 3.5) {
-            // 04 Heavy Bass & Rage: rising pyroclastic smoke rim-lit from molten fire floor
-            float smoke = fbm2(uv * float2(3.1, 2.6) + float2(n1 * 0.75, t * 0.20 - uv.y * 2.0));
+            // 04 Heavy Bass & Rage: billowing pyroclastic smoke rising cleanly (no vertical grid stripes!)
+            float2 sUv = float2(uv.x * 3.2 + sin(uv.y * 4.4 + t * 0.36) * 0.18, uv.y * 2.8 + t * 0.28);
+            float smoke = vfbm2(sUv);
             float billow = smoothstep(0.28, 0.86, smoke);
-            float fireBed = pow(smoothstep(0.38, 1.04, uv.y), 1.65);
-            float coreHot = exp(-dot((uv - float2(0.50, 1.02)) * float2(0.85, 1.5), (uv - float2(0.50, 1.02)) * float2(0.85, 1.5)) * 4.0);
-            float beat = 0.76 + 0.52 * u_bassP;
+            float fireBed = smoothstep(0.36, 1.02, uv.y);
+            fireBed *= fireBed;
+            float2 fp = (uv - float2(0.50, 1.02)) * float2(0.85, 1.5);
+            float coreHot = exp(-dot(fp, fp) * 3.9);
+            float beat = 0.78 + 0.46 * u_bassP;
             float3 fiPri = mix(u_pri, float3(0.94, 0.26, 0.16), 0.36);
             float3 fiSec = mix(u_sec, float3(0.98, 0.45, 0.10), 0.35);
-            float rimSmoke = smoothstep(0.56, 0.84, smoke) * (1.0 - smoothstep(0.05, 0.88, 1.0 - uv.y));
-            col += fiPri * (0.54 * fireBed * (0.45 + 0.55 * (1.0 - billow * 0.58)) + 0.16 * rimSmoke) * beat;
-            col += fiSec * (0.40 * coreHot * (0.65 + 0.35 * n2)) * beat;
-            col += u_hi * 0.20 * pow(max(0.0, coreHot), 1.8) * beat;
-            a = clamp((0.44 * fireBed + 0.24 * rimSmoke + 0.16 * coreHot) * (0.82 + 0.22 * u_bassP), 0.0, 0.66);
+            float rimSmoke = smoothstep(0.52, 0.86, smoke) * smoothstep(0.14, 0.94, uv.y);
+            col += fiPri * (0.54 * fireBed * (0.48 + 0.52 * (1.0 - billow * 0.48)) + 0.20 * rimSmoke) * beat;
+            col += fiSec * (0.42 * coreHot * (0.68 + 0.32 * smoke)) * beat;
+            col += u_hi * 0.20 * coreHot * coreHot * beat;
+            a = clamp((0.44 * fireBed + 0.26 * rimSmoke + 0.16 * coreHot) * (0.84 + 0.20 * u_bassP), 0.0, 0.66);
         } else if (u_mode < 4.5) {
-            // 05 Cosmic Ambient: JWST emission nebula carved by dark molecular dust lanes
-            float neb1 = fbm2(uv * float2(2.3, 2.0) + float2(n2 * 0.85 + t * 0.012, -n2 * 0.6));
-            float ridge = pow(smoothstep(0.30, 0.85, neb1), 1.45);
-            float dust = smoothstep(0.46, 0.80, fbm2(uv * float2(3.0, 4.0) + float2(0.8 + n2 * 0.35, -1.2)));
-            float band = exp(-sq((uv.y - (0.68 - uv.x * 0.38)) * 3.0));
-            float3 gas = u_pri * (0.40 * ridge * (0.35 + 0.65 * band))
-                       + u_sec * (0.34 * smoothstep(0.44, 0.92, n2) * band)
-                       + u_hi * (0.11 * exp(-dot(uv - float2(0.44, 0.48), uv - float2(0.44, 0.48)) * 6.0));
-            gas *= (1.0 - 0.55 * dust * band);
-            col += gas * (0.84 + 0.24 * u_energy);
-            a = clamp((0.34 * ridge + 0.26 * band * (1.0 - dust * 0.45)) * 0.92, 0.0, 0.54);
+            // 05 Cosmic Ambient: sweeping diagonal nebula with bright ion core & carved dust lane
+            float2 rUv = float2(uv.x * 0.86 - uv.y * 0.50, uv.x * 0.50 + uv.y * 0.86);
+            float n1 = vfbm2(rUv * float2(3.2, 2.4) + float2(t * 0.014, -t * 0.008));
+            float n2 = vfbm2(rUv * float2(4.6, 3.6) + float2(0.9 - t * 0.010, n1 * 0.65));
+            float band = exp(-sq((uv.y - (0.66 - uv.x * 0.36)) * 2.4));
+            float ridge = smoothstep(0.20, 0.88, n1);
+            float dust = smoothstep(0.42, 0.86, n2);
+            float coreGlow = exp(-dot(uv - float2(0.46, 0.48), uv - float2(0.46, 0.48)) * 4.2);
+            float3 gas = u_pri * (0.48 * ridge * (0.36 + 0.64 * band))
+                       + u_sec * (0.34 * n2 * ridge * band)
+                       + u_hi * (0.16 * coreGlow);
+            gas *= (1.0 - 0.38 * dust * band);
+            col += gas * (0.88 + 0.22 * u_energy);
+            a = clamp((0.36 * ridge * band + 0.22 * band * (1.0 - dust * 0.35) + 0.16 * coreGlow), 0.0, 0.56);
         } else if (u_mode < 5.5) {
-            // 06 Late-Night City Bokeh: horizon glow + wet-asphalt shimmering neon reflections
-            float horiz = exp(-sq((uv.y - 0.68) * 5.8));
-            float wet = smoothstep(0.66, 1.0, uv.y);
-            float s1 = exp(-sq((uv.x - 0.24) * 4.8)) * wet * (0.5 + 0.5 * sin(uv.y * 52.0 - t * 1.5 + n1 * 3.5));
-            float s2 = exp(-sq((uv.x - 0.74) * 4.4)) * wet * (0.5 + 0.5 * sin(uv.y * 58.0 + t * 1.3 - n2 * 3.0));
-            float s3 = exp(-sq((uv.x - 0.50) * 6.2)) * wet * (0.5 + 0.5 * cos(uv.y * 46.0 - t * 1.1 + n1 * 2.8));
-            col += u_pri * (0.20 * exp(-dC * dC * 2.6) + 0.32 * s1);
-            col += u_sec * (0.34 * s2 + 0.15 * horiz);
-            col += u_hi * (0.15 * horiz * (0.45 + 0.55 * n1) + 0.26 * s3);
-            a = clamp(0.16 * horiz + 0.42 * (s1 + s2 + s3) + 0.08 * exp(-dC * dC * 2.2), 0.0, 0.52);
+            // 06 Late-Night City Bokeh: horizon glow + softer wet-asphalt shimmering neon reflections
+            float n = vnoise(uv * float2(4.0, 3.0) + float2(0.0, t * 0.06));
+            float horiz = exp(-sq((uv.y - 0.68) * 5.2));
+            float wet = smoothstep(0.64, 1.0, uv.y);
+            float s1 = exp(-sq((uv.x - 0.24) * 4.6)) * wet * (0.55 + 0.45 * sin(uv.y * 36.0 - t * 1.4 + n * 2.8));
+            float s2 = exp(-sq((uv.x - 0.74) * 4.2)) * wet * (0.55 + 0.45 * sin(uv.y * 40.0 + t * 1.2 - n * 2.5));
+            float s3 = exp(-sq((uv.x - 0.50) * 5.8)) * wet * (0.55 + 0.45 * cos(uv.y * 32.0 - t * 1.0 + n * 2.2));
+            col += u_pri * (0.20 * exp(-dC2 * 2.6) + 0.32 * s1);
+            col += u_sec * (0.34 * s2 + 0.16 * horiz);
+            col += u_hi * (0.16 * horiz * (0.45 + 0.55 * n) + 0.26 * s3);
+            a = clamp(0.18 * horiz + 0.42 * (s1 + s2 + s3) + 0.08 * exp(-dC2 * 2.2), 0.0, 0.54);
         } else if (u_mode < 6.5) {
             // 07 Tender Blossom: velvety twilight blush dusk wash & mist
+            float n = vnoise(uv * float2(3.0, 2.5) + float2(t * 0.02, 0.0));
             float duskBand = exp(-sq((uv.y - 0.68) * 2.4));
             float topGlow = exp(-dot(uv - float2(0.72, 0.08), uv - float2(0.72, 0.08)) * 2.6);
-            float mist = smoothstep(0.36, 1.0, uv.y) * (0.38 + 0.62 * n1);
+            float mist = smoothstep(0.36, 1.0, uv.y) * (0.42 + 0.58 * n);
             float3 softPri = mix(u_pri, float3(0.96, 0.48, 0.72), 0.30);
-            col += softPri * (0.28 * duskBand * (0.65 + 0.35 * n2) + 0.12 * topGlow);
-            col += mix(u_sec, float3(0.99, 0.78, 0.78), 0.35) * (0.15 * mist);
-            a = clamp(0.26 * duskBand + 0.16 * mist + 0.09 * topGlow, 0.0, 0.44);
+            col += softPri * (0.30 * duskBand * (0.68 + 0.32 * n) + 0.14 * topGlow);
+            col += mix(u_sec, float3(0.99, 0.78, 0.78), 0.35) * (0.16 * mist);
+            a = clamp(0.28 * duskBand + 0.16 * mist + 0.10 * topGlow, 0.0, 0.46);
         } else if (u_mode < 7.5) {
-            // 08 Stormy Drama: sculpted cumulonimbus cloud banks + internal sheet-lightning scattering
-            float cLo = fbm2(uv * float2(3.0, 2.2) + float2(t * 0.07 + n1 * 0.65, 0.5));
-            float ridge = smoothstep(0.36, 0.88, cLo * 0.68 + n2 * 0.32);
-            float crevice = (1.0 - smoothstep(0.24, 0.58, cLo)) * (0.4 + 0.6 * n2);
-            float flashWave = pow(max(0.0, sin(t * 1.1) * sin(t * 2.5 + 1.1)), 12.0);
-            float flash = clamp(flashWave * 0.90 + u_highP * 0.40 + u_bassP * 0.25, 0.0, 1.0);
+            // 08 Stormy Drama: sculpted cumulonimbus cloud banks + smooth sheet-lightning glow
+            float cLo = vfbm2(float2(uv.x * 3.0 + sin(uv.y * 3.6 + t * 0.08) * 0.22 + t * 0.065, uv.y * 2.4 + 0.5));
+            float ridge = smoothstep(0.32, 0.86, cLo);
+            float crevice = 1.0 - smoothstep(0.24, 0.62, cLo);
+            float flash = clamp(u_highP, 0.0, 1.0);
             float sCore = exp(-dot(uv - float2(0.68, 0.25), uv - float2(0.68, 0.25)) * 4.5);
             float sWide = exp(-dot(uv - float2(0.66, 0.30), uv - float2(0.66, 0.30)) * 1.4);
-            col += u_pri * (0.26 * ridge * (1.0 - uv.y * 0.45) + 0.50 * sWide * crevice * flash);
-            col += u_sec * (0.15 * (1.0 - ridge) * exp(-dC * dC * 1.8));
-            col += u_hi * (0.54 * sCore * flash * (0.5 + 0.5 * crevice));
-            a = clamp(0.26 * ridge + 0.48 * sWide * flash + 0.12 * crevice, 0.0, 0.68);
+            col += u_pri * (0.26 * ridge * (1.0 - uv.y * 0.45) + 0.46 * sWide * crevice * flash);
+            col += u_sec * (0.15 * (1.0 - ridge) * exp(-dC2 * 1.8));
+            col += u_hi * (0.50 * sCore * flash * (0.5 + 0.5 * crevice));
+            a = clamp(0.26 * ridge + 0.44 * sWide * flash + 0.12 * crevice, 0.0, 0.66);
         } else if (u_mode < 8.5) {
-            // 09 Cozy Hearth: chiaroscuro warm golden firepool + gentle rising wood-smoke curls
-            float pool = exp(-dot((uv - float2(0.50, 0.96)) * float2(0.90, 1.38), (uv - float2(0.50, 0.96)) * float2(0.90, 1.38)) * 3.8);
-            float smoke = fbm2(uv * float2(3.3, 2.6) + float2(n2 * 0.80, t * 0.12 - uv.y * 1.6));
-            float wisp = smoothstep(0.42, 0.86, smoke) * (1.0 - smoothstep(0.0, 0.65, 1.0 - uv.y) * 0.28);
-            float flicker = 0.89 + 0.15 * sin(t * 2.6) * cos(t * 1.5) + 0.14 * u_bassP;
+            // 09 Cozy Hearth: warm golden firepool + curling wood-smoke wisps (no vertical grid stripes!)
+            float2 fp = (uv - float2(0.50, 0.96)) * float2(0.90, 1.38);
+            float pool = exp(-dot(fp, fp) * 3.6);
+            float2 sUv = float2(uv.x * 3.0 + sin(uv.y * 3.8 + t * 0.24) * 0.15, uv.y * 2.6 + t * 0.18);
+            float smoke = vfbm2(sUv);
+            float wisp = smoothstep(0.42, 0.86, smoke) * smoothstep(0.14, 0.88, uv.y);
+            float flicker = 0.90 + 0.10 * sin(t * 2.4) * cos(t * 1.4) + 0.12 * u_bassP;
             float3 wPri = mix(u_pri, float3(0.96, 0.62, 0.10), 0.40);
             float3 wSec = mix(u_sec, float3(0.92, 0.38, 0.06), 0.38);
-            col += wPri * (0.44 * pool * (0.72 + 0.28 * smoke) + 0.15 * wisp * exp(-sq(uv.x - 0.50) * 3.0)) * flicker;
-            col += wSec * (0.32 * pow(max(0.0, pool), 1.4)) * flicker;
-            col += u_hi * (0.26 * exp(-dot((uv - float2(0.50, 1.02)) * float2(1.2, 2.1), (uv - float2(0.50, 1.02)) * float2(1.2, 2.1)) * 6.0)) * flicker;
-            a = clamp((0.44 * pool + 0.16 * wisp) * flicker, 0.0, 0.60);
+            col += wPri * (0.46 * pool * (0.72 + 0.28 * smoke) + 0.16 * wisp * exp(-sq(uv.x - 0.50) * 2.8)) * flicker;
+            col += wSec * (0.34 * pool * sqrt(max(pool, 0.0))) * flicker;
+            col += u_hi * (0.28 * exp(-dot((uv - float2(0.50, 1.02)) * float2(1.2, 2.1), (uv - float2(0.50, 1.02)) * float2(1.2, 2.1)) * 5.8)) * flicker;
+            a = clamp((0.46 * pool + 0.18 * wisp) * flicker, 0.0, 0.62);
         } else {
-            // 10 Mystic Aurora Fog: folded vertical emission curtains + bottom misty mirror reflection
-            float foldX = uv.x * 3.6 + snoise(float2(uv.x * 2.1 + t * 0.07, 0.5)) * 0.90;
+            // 10 Mystic Aurora Fog: folded vertical emission curtains + shimmering lake mirror reflection
+            float foldX = uv.x * 3.6 + vnoise(float2(uv.x * 2.4 + t * 0.07, 0.5)) * 1.15;
             float bandY = 0.36 + 0.10 * sin(foldX * 1.4 + 0.6 + t * 0.12) + 0.05 * cos(foldX * 2.7 - t * 0.09);
             float dy = uv.y - bandY;
             float lowerSharp = smoothstep(-0.36, 0.015, dy) * exp(-max(dy, 0.0) * 14.0) * (1.0 - smoothstep(0.01, 0.16, dy));
-            float ray = pow(max(0.0, snoise(float2(uv.x * 22.0 + n1 * 2.0 + t * 0.18, uv.y * 1.1)) * 0.5 + 0.5), 2.0);
-            float curtain = lowerSharp * (0.48 + 0.52 * ray);
+            float ray = sq(vnoise(float2(uv.x * 20.0 + t * 0.22, uv.y * 1.1)));
+            float curtain = lowerSharp * (0.44 + 0.56 * ray);
             float alt = clamp(-dy / 0.32, 0.0, 1.0);
             float3 auBase = mix(u_pri, float3(0.16, 0.92, 0.68), 0.32);
             float3 auTop = mix(u_sec, float3(0.65, 0.54, 0.98), 0.28);
             float3 auCol = mix(auBase, auTop, smoothstep(0.28, 0.90, alt));
-            col += auCol * (curtain * (0.80 + 0.26 * u_energy));
+            col += auCol * (curtain * (0.82 + 0.24 * u_energy));
             col += u_hi * curtain * (1.0 - smoothstep(0.0, 0.18, abs(dy))) * 0.26;
-            float lake = smoothstep(0.68, 1.0, uv.y);
-            float refl = exp(-sq((uv.x - 0.50 + 0.14 * sin(uv.x * 8.0 + t * 0.30)) * 2.1)) * (0.35 + 0.65 * n1);
-            col += mix(auBase, auTop, uv.x) * lake * refl * 0.22;
-            a = clamp(curtain * 0.74 + lake * refl * 0.22, 0.0, 0.66);
+            float lake = smoothstep(0.66, 1.0, uv.y);
+            float shimmer = 0.65 + 0.35 * sin(uv.y * 46.0 - t * 1.6);
+            float refl = exp(-sq((uv.x - 0.50 + 0.12 * sin(uv.x * 7.0 + t * 0.30)) * 2.0)) * shimmer;
+            col += mix(auBase, auTop, uv.x) * lake * refl * 0.34;
+            a = clamp(curtain * 0.74 + lake * refl * 0.34, 0.0, 0.68);
         }
 
-        float effA = clamp(a * u_alpha, 0.0, 0.74);
+        // Subtle anti-banding dither on dark 8-bit OLED surfaces
+        float dither = (hash21(fc) - 0.5) * 0.012;
+        float effA = clamp(a * u_alpha + dither * u_alpha, 0.0, 0.74);
         return half4(clamp(col * effA, 0.0, 1.0), effA);
     }
 """
@@ -321,12 +252,16 @@ internal class MoodSpriteAtlas(
     val glow: ImageBitmap,
     val bokeh: ImageBitmap,
     val petal: ImageBitmap,
+    val rainDrop: ImageBitmap,
+    val rainBead: ImageBitmap,
 )
 
 private fun buildMoodSpriteAtlas(): MoodSpriteAtlas = MoodSpriteAtlas(
     glow = bakeGlowBitmap(48),
     bokeh = bakeLensBokehBitmap(64),
     petal = bakePetalBitmap(64),
+    rainDrop = bakeRainDropBitmap(64, 96),
+    rainBead = bakeRainBeadBitmap(28),
 )
 
 private fun bakeGlowBitmap(sizePx: Int): ImageBitmap {
@@ -407,9 +342,192 @@ private fun bakePetalBitmap(sizePx: Int): ImageBitmap {
     return bmp
 }
 
+private fun bakeRainDropBitmap(wPx: Int, hPx: Int): ImageBitmap {
+    val bmp = ImageBitmap(wPx, hPx, ImageBitmapConfig.Argb8888)
+    val c = ComposeCanvas(bmp)
+    val w = wPx.toFloat()
+    val h = hPx.toFloat()
+    val drop = Path().apply {
+        moveTo(w * 0.50f, h * 0.08f)
+        cubicTo(w * 0.34f, h * 0.34f, w * 0.14f, h * 0.58f, w * 0.20f, h * 0.76f)
+        cubicTo(w * 0.26f, h * 0.93f, w * 0.74f, h * 0.93f, w * 0.80f, h * 0.76f)
+        cubicTo(w * 0.86f, h * 0.58f, w * 0.66f, h * 0.34f, w * 0.50f, h * 0.08f)
+        close()
+    }
+    val body = Paint().apply {
+        isAntiAlias = true
+        shader = androidx.compose.ui.graphics.RadialGradientShader(
+            center = Offset(w * 0.44f, h * 0.60f),
+            radius = w * 0.48f,
+            colors = listOf(Color(0x18FFFFFF), Color(0x28DCEEFF), Color(0x4C0A1525), Color(0x70060C16)),
+            colorStops = listOf(0f, 0.52f, 0.84f, 1f),
+        )
+    }
+    c.drawPath(drop, body)
+    val caustic = Paint().apply {
+        isAntiAlias = true
+        shader = androidx.compose.ui.graphics.RadialGradientShader(
+            center = Offset(w * 0.52f, h * 0.81f),
+            radius = w * 0.26f,
+            colors = listOf(Color(0xD8E8F4FF), Color(0x60A6D2FF), Color.Transparent),
+            colorStops = listOf(0f, 0.52f, 1f),
+        )
+    }
+    c.save()
+    c.clipPath(drop)
+    c.drawCircle(Offset(w * 0.52f, h * 0.81f), w * 0.26f, caustic)
+    c.restore()
+    val rim = Paint().apply {
+        isAntiAlias = true
+        style = PaintingStyle.Stroke
+        strokeWidth = w * 0.032f
+        color = Color(0x70D8EEFF)
+    }
+    c.drawPath(drop, rim)
+    val spec = Paint().apply {
+        isAntiAlias = true
+        style = PaintingStyle.Stroke
+        strokeWidth = w * 0.068f
+        strokeCap = StrokeCap.Round
+        color = Color(0xEAFFFFFF)
+    }
+    val specPath = Path().apply {
+        moveTo(w * 0.34f, h * 0.56f)
+        quadraticTo(w * 0.28f, h * 0.65f, w * 0.31f, h * 0.72f)
+    }
+    c.drawPath(specPath, spec)
+    c.drawCircle(Offset(w * 0.38f, h * 0.48f), w * 0.042f, Paint().apply { isAntiAlias = true; color = Color.White })
+    return bmp
+}
+
+private fun bakeRainBeadBitmap(sizePx: Int): ImageBitmap {
+    val bmp = ImageBitmap(sizePx, sizePx, ImageBitmapConfig.Argb8888)
+    val c = ComposeCanvas(bmp)
+    val r = sizePx * 0.5f
+    val body = Paint().apply {
+        isAntiAlias = true
+        shader = androidx.compose.ui.graphics.RadialGradientShader(
+            center = Offset(r * 0.9f, r * 0.9f),
+            radius = r * 0.85f,
+            colors = listOf(Color(0x55DCEEFF), Color(0x38101C2C), Color(0x72A6D2FF), Color.Transparent),
+            colorStops = listOf(0f, 0.55f, 0.85f, 1f),
+        )
+    }
+    c.drawCircle(Offset(r, r), r * 0.85f, body)
+    c.drawCircle(Offset(r * 0.72f, r * 0.68f), r * 0.20f, Paint().apply { isAntiAlias = true; color = Color(0xE8FFFFFF) })
+    return bmp
+}
+
 /**
- * Fixed-allocation dt-integrated particle simulation so weather/mood particles NEVER
- * teleport, reverse direction, or stutter when beat energy or play/pause changes.
+ * 3-slot convex crossfade pool: handles rapid track skips (A -> B -> C -> D) with ZERO snaps,
+ * ZERO vanished intermediate moods, and normalized weights summing strictly to 1.0 every frame.
+ */
+internal class MoodCrossfadePool(initialMood: TrackMood) {
+    companion object {
+        const val MAX_SLOTS = 3
+        private const val TRANSITION_DURATION_SEC = 1.45f
+    }
+
+    val moods = arrayOfNulls<TrackMood>(MAX_SLOTS)
+    val moodIndices = IntArray(MAX_SLOTS) { -1 }
+    val rawWeights = FloatArray(MAX_SLOTS)
+    val normWeights = FloatArray(MAX_SLOTS)
+    val slotHighPulses = FloatArray(MAX_SLOTS)
+    val sims = Array(MAX_SLOTS) { MoodParticleSimulation() }
+    var activeSlot: Int = 0
+    var activeCount: Int = 1
+
+    init {
+        moods[0] = initialMood
+        moodIndices[0] = initialMood.index
+        rawWeights[0] = 1f
+        normWeights[0] = 1f
+        sims[0].ensureMood(initialMood)
+    }
+
+    fun setTarget(target: TrackMood) {
+        if (moods[activeSlot] == target && rawWeights[activeSlot] > 0.999f) return
+        // Already present in a slot -> promote smoothly without resetting progress or sim!
+        for (i in 0 until MAX_SLOTS) {
+            if (moods[i] == target) {
+                activeSlot = i
+                return
+            }
+        }
+        // Prefer an empty slot; otherwise recycle the slot with the smallest weight.
+        var dst = -1
+        for (i in 0 until MAX_SLOTS) {
+            if (moods[i] == null || rawWeights[i] <= 0.002f) {
+                dst = i
+                break
+            }
+        }
+        if (dst == -1) {
+            dst = 0
+            var minW = Float.MAX_VALUE
+            for (i in 0 until MAX_SLOTS) {
+                if (i != activeSlot && rawWeights[i] < minW) {
+                    minW = rawWeights[i]
+                    dst = i
+                }
+            }
+        }
+        moods[dst] = target
+        moodIndices[dst] = target.index
+        rawWeights[dst] = 0f
+        sims[dst].ensureMood(target)
+        activeSlot = dst
+    }
+
+    /** Returns true while any crossfade is in progress (useful for keeping glass backdrop fresh). */
+    fun step(dtSec: Float, t: Float, audioHighPulse: Float): Boolean {
+        val dt = dtSec.coerceIn(0.001f, 0.05f)
+        val delta = dt / TRANSITION_DURATION_SEC
+        var sum = 0f
+        var count = 0
+        var transitioning = false
+        for (i in 0 until MAX_SLOTS) {
+            val m = moods[i] ?: continue
+            if (i == activeSlot) {
+                if (rawWeights[i] < 1f) {
+                    rawWeights[i] = (rawWeights[i] + delta).coerceAtMost(1f)
+                    transitioning = true
+                }
+            } else {
+                rawWeights[i] = (rawWeights[i] - delta).coerceAtLeast(0f)
+                if (rawWeights[i] <= 0.001f) {
+                    moods[i] = null
+                    moodIndices[i] = -1
+                    normWeights[i] = 0f
+                    slotHighPulses[i] = 0f
+                    continue
+                } else {
+                    transitioning = true
+                }
+            }
+            sims[i].step(m, dt, t, audioHighPulse)
+            slotHighPulses[i] = if (m == TrackMood.STORMY_DRAMA) sims[i].lightningFlash else audioHighPulse
+            val eased = smootherStep01(rawWeights[i])
+            normWeights[i] = eased
+            sum += eased
+            count++
+        }
+        if (sum > 0.0001f) {
+            val inv = 1f / sum
+            for (i in 0 until MAX_SLOTS) {
+                if (moods[i] != null) normWeights[i] *= inv
+            }
+        } else {
+            normWeights[activeSlot] = 1f
+        }
+        activeCount = MAX_SLOTS
+        return transitioning || count > 1
+    }
+}
+
+/**
+ * Fixed-allocation dt-integrated particle simulation with off-screen wrap margins [-0.14, 1.14]
+ * so particles NEVER teleport, reverse direction, pop at edges, or stutter on beat spikes.
  */
 internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
     val x = FloatArray(maxParticles)
@@ -417,6 +535,30 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
     val depth = FloatArray(maxParticles)
     val phase = FloatArray(maxParticles)
     val speed = FloatArray(maxParticles)
+    val curl = FloatArray(maxParticles)
+    val sizeRnd = FloatArray(maxParticles)
+
+    val dropCount = 14
+    val dropX = FloatArray(dropCount)
+    val dropY = FloatArray(dropCount)
+    val dropScale = FloatArray(dropCount)
+    val dropSpeed = FloatArray(dropCount)
+    val dropPhase = FloatArray(dropCount)
+
+    var lightningFlash: Float = 0f
+    var lightningBoltX: Float = 0.64f
+    var lightningSeed: Int = 911
+    private var nextLightningAt: Float = 3.2f
+
+    val starCount = 110
+    val starX = FloatArray(starCount)
+    val starY = FloatArray(starCount)
+    val starMag = FloatArray(starCount)
+    val starColorIdx = IntArray(starCount)
+
+    val boltX = FloatArray(17)
+    val boltY = FloatArray(17)
+
     private var seededMood: TrackMood? = null
 
     fun ensureMood(mood: TrackMood) {
@@ -424,73 +566,109 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
         seededMood = mood
         val s = mood.index * 1013 + 317
         for (i in 0 until maxParticles) {
-            x[i] = moodHash(s + i * 11)
-            y[i] = moodHash(s + i * 17 + 5)
+            x[i] = moodHash(s + i * 11) * 1.24f - 0.12f
+            y[i] = moodHash(s + i * 17 + 5) * 1.24f - 0.12f
             depth[i] = moodHash(s + i * 23)
             phase[i] = moodHash(s + i * 31) * (PI.toFloat() * 2f)
+            curl[i] = (moodHash(s + i * 41) - 0.5f) * 20f * depth[i]
+            sizeRnd[i] = moodHash(s + i * 47)
             speed[i] = when (mood) {
-                TrackMood.MELANCHOLIC_RAIN -> 0.58f + 0.56f * depth[i]
-                TrackMood.STORMY_DRAMA -> 0.82f + 0.72f * depth[i]
+                TrackMood.MELANCHOLIC_RAIN -> 0.58f + 0.52f * depth[i]
+                TrackMood.STORMY_DRAMA -> 0.80f + 0.68f * depth[i]
                 TrackMood.GOLDEN_HOUR -> 0.022f + 0.026f * depth[i]
-                TrackMood.EUPHORIC_ELECTRIC -> 0.075f + 0.11f * depth[i]
-                TrackMood.DARK_RAGE -> 0.12f + 0.16f * depth[i]
+                TrackMood.EUPHORIC_ELECTRIC -> 0.072f + 0.105f * depth[i]
+                TrackMood.DARK_RAGE -> 0.115f + 0.155f * depth[i]
                 TrackMood.COSMIC_AMBIENT -> 0.004f + 0.006f * depth[i]
                 TrackMood.CITY_BOKEH -> 0.008f + 0.012f * depth[i]
-                TrackMood.TENDER_BLOSSOM -> 0.065f + 0.075f * depth[i]
-                TrackMood.COZY_HEARTH -> 0.022f + 0.028f * depth[i]
-                TrackMood.MYSTIC_AURORA -> 0.020f + 0.025f * depth[i]
+                TrackMood.TENDER_BLOSSOM -> 0.062f + 0.072f * depth[i]
+                TrackMood.COZY_HEARTH -> 0.022f + 0.026f * depth[i]
+                TrackMood.MYSTIC_AURORA -> 0.020f + 0.024f * depth[i]
             }
         }
+        if (mood == TrackMood.MELANCHOLIC_RAIN) {
+            for (i in 0 until dropCount) {
+                val leftSide = (i % 2 == 0)
+                val band = moodHash(s + 800 + i * 19) * 0.22f
+                dropX[i] = if (leftSide) 0.04f + band else 0.74f + band
+                dropY[i] = moodHash(s + 800 + i * 23) * 1.24f - 0.12f
+                dropScale[i] = 0.62f + moodHash(s + 800 + i * 29) * 0.78f
+                dropSpeed[i] = 0.024f + moodHash(s + 800 + i * 31) * 0.046f
+                dropPhase[i] = moodHash(s + 800 + i * 37) * (PI.toFloat() * 2f)
+            }
+        }
+        if (mood == TrackMood.COSMIC_AMBIENT) {
+            for (i in 0 until starCount) {
+                starX[i] = moodHash(s + 1400 + i * 11)
+                starY[i] = moodHash(s + 1400 + i * 13)
+                starMag[i] = moodHash(s + 1400 + i * 19).pow(3.4f)
+                starColorIdx[i] = i % 5
+            }
+        }
+        lightningFlash = 0f
+        nextLightningAt = 2.6f
     }
 
-    fun step(mood: TrackMood, dtSec: Float, t: Float) {
+    fun step(mood: TrackMood, dtSec: Float, t: Float, highPulse: Float = 0f) {
         ensureMood(mood)
         val dt = dtSec.coerceIn(0.001f, 0.05f)
         when (mood) {
             TrackMood.MELANCHOLIC_RAIN -> {
                 for (i in 0 until maxParticles) {
                     val v = speed[i]
-                    x[i] = wrap01(x[i] - v * 0.16f * dt)
-                    y[i] = wrap01(y[i] + v * dt)
+                    x[i] = wrapRange(x[i] - v * 0.16f * dt, -0.14f, 1.14f)
+                    y[i] = wrapRange(y[i] + v * dt, -0.14f, 1.14f)
+                }
+                for (i in 0 until dropCount) {
+                    val s = sin(t * 0.9f + dropPhase[i])
+                    val slip = 0.55f + 0.45f * s * s
+                    dropY[i] = wrapRange(dropY[i] + dropSpeed[i] * slip * dt, -0.16f, 1.16f)
                 }
             }
             TrackMood.STORMY_DRAMA -> {
                 for (i in 0 until maxParticles) {
                     val v = speed[i]
-                    x[i] = wrap01(x[i] - v * 0.34f * dt)
-                    y[i] = wrap01(y[i] + v * dt)
+                    x[i] = wrapRange(x[i] - v * 0.34f * dt, -0.14f, 1.14f)
+                    y[i] = wrapRange(y[i] + v * dt, -0.14f, 1.14f)
+                }
+                lightningFlash *= exp(-4.8f * dt)
+                if (lightningFlash < 0.03f && (t >= nextLightningAt || highPulse > 0.72f)) {
+                    val slot = (t * 3.1f).toInt()
+                    lightningBoltX = 0.24f + moodHash(slot * 71 + 17) * 0.52f
+                    lightningSeed = 911 + slot * 17
+                    lightningFlash = 0.92f
+                    nextLightningAt = t + 3.4f + moodHash(slot * 37) * 3.0f
                 }
             }
             TrackMood.TENDER_BLOSSOM -> {
                 for (i in 0 until maxParticles) {
                     val v = speed[i]
-                    x[i] = wrap01(x[i] + (v * 0.58f + sin(t * 0.85f + phase[i]) * 0.018f) * dt)
-                    y[i] = wrap01(y[i] + v * dt)
+                    x[i] = wrapRange(x[i] + (v * 0.55f + sin(t * 0.85f + phase[i]) * 0.016f) * dt, -0.14f, 1.14f)
+                    y[i] = wrapRange(y[i] + v * dt, -0.14f, 1.14f)
                 }
             }
             TrackMood.DARK_RAGE -> {
                 for (i in 0 until maxParticles) {
                     val v = speed[i]
-                    x[i] = wrap01(x[i] + sin(t * 1.15f + phase[i]) * 0.032f * dt)
-                    y[i] = wrap01(y[i] - v * dt)
+                    x[i] = wrapRange(x[i] + sin(t * 1.15f + phase[i]) * 0.028f * dt, -0.12f, 1.12f)
+                    y[i] = wrapRange(y[i] - v * dt, -0.14f, 1.14f)
                 }
             }
             TrackMood.EUPHORIC_ELECTRIC, TrackMood.GOLDEN_HOUR, TrackMood.COZY_HEARTH, TrackMood.MYSTIC_AURORA -> {
                 for (i in 0 until maxParticles) {
                     val v = speed[i]
-                    x[i] = wrap01(x[i] + sin(t * 0.65f + phase[i]) * 0.016f * dt)
-                    y[i] = wrap01(y[i] - v * dt)
+                    x[i] = wrapRange(x[i] + sin(t * 0.65f + phase[i]) * 0.015f * dt, -0.12f, 1.12f)
+                    y[i] = wrapRange(y[i] - v * dt, -0.14f, 1.14f)
                 }
             }
             TrackMood.COSMIC_AMBIENT -> {
-                for (i in 0 until maxParticles) {
-                    x[i] = wrap01(x[i] + speed[i] * 0.25f * dt)
+                for (i in 0 until starCount) {
+                    starX[i] = wrap01(starX[i] + 0.0018f * dt)
                 }
             }
             TrackMood.CITY_BOKEH -> {
                 for (i in 0 until maxParticles) {
                     val dir = if (i % 2 == 0) 1f else -1f
-                    x[i] = wrap01(x[i] + speed[i] * dir * dt)
+                    x[i] = wrapRange(x[i] + speed[i] * dir * dt, -0.14f, 1.14f)
                 }
             }
         }
@@ -512,6 +690,8 @@ internal class CachedTintFilters {
     var sporeAFilter: ColorFilter = ColorFilter.tint(Color(0xFF2DD4BF), BlendMode.Modulate)
     var sporeBFilter: ColorFilter = ColorFilter.tint(Color(0xFFA78BFA), BlendMode.Modulate)
     var orangeFilter: ColorFilter = ColorFilter.tint(Color(0xFFF97316), BlendMode.Modulate)
+    var rainTintFilter: ColorFilter = ColorFilter.tint(Color(0xFFDCEEFF), BlendMode.Modulate)
+    var bokehFilters: Array<ColorFilter> = arrayOf(hiFilter, priFilter, secFilter, orangeFilter)
 
     private fun quant(c: Color): Int =
         (((c.red * 31f).roundToInt() shl 10) or ((c.green * 31f).roundToInt() shl 5) or (c.blue * 31f).roundToInt())
@@ -534,25 +714,39 @@ internal class CachedTintFilters {
         petalBFilter = ColorFilter.tint(lerp(sec, Color(0xFFFBCFE8), 0.36f), BlendMode.Modulate)
         sporeAFilter = ColorFilter.tint(lerp(pri, Color(0xFF2DD4BF), 0.32f), BlendMode.Modulate)
         sporeBFilter = ColorFilter.tint(lerp(sec, Color(0xFFA78BFA), 0.28f), BlendMode.Modulate)
+        rainTintFilter = ColorFilter.tint(lerp(hi, Color.White, 0.55f), BlendMode.Modulate)
+        bokehFilters = arrayOf(hiFilter, priFilter, secFilter, orangeFilter)
     }
+}
+
+private val STAR_COLORS = arrayOf(
+    Color(0xFFCADBFF),
+    Color.White,
+    Color(0xFFFFF1DA),
+    Color(0xFFFFD3A0),
+    Color(0xFF9AC5FF),
+)
+
+private val BOLT_GLOW_STROKE = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val BOLT_MID_STROKE = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val BOLT_CORE_STROKE = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+private fun smootherStep01(x: Float): Float {
+    val t = x.coerceIn(0f, 1f)
+    return t * t * t * (t * (t * 6f - 15f) + 10f)
 }
 
 @Immutable
 class MoodEffectsState internal constructor(
     internal val active: Boolean,
-    internal val currentMood: () -> TrackMood,
-    internal val previousMood: () -> TrackMood,
-    internal val transitionProgress: () -> Float,
+    internal val pool: MoodCrossfadePool,
     internal val timeSec: () -> Float,
     internal val energy: () -> Float,
     internal val bassPulse: () -> Float,
     internal val highPulse: () -> Float,
     internal val visibilityAlpha: () -> Float,
     internal val frameTick: () -> Int,
-    internal val shaderTick: () -> Int,
     internal val sprites: MoodSpriteAtlas,
-    internal val curSim: MoodParticleSimulation,
-    internal val prevSim: MoodParticleSimulation,
     internal val tints: CachedTintFilters,
     internal val scratchPath: Path,
     internal val primaryColor: () -> Color,
@@ -581,41 +775,28 @@ fun rememberMoodEffectsState(
     val latestOnTick by rememberUpdatedState(onFrameTick)
 
     val sprites = remember { buildMoodSpriteAtlas() }
-    val curSim = remember { MoodParticleSimulation().apply { ensureMood(targetMood) } }
-    val prevSim = remember { MoodParticleSimulation().apply { ensureMood(targetMood) } }
+    val pool = remember { MoodCrossfadePool(targetMood) }
     val tints = remember { CachedTintFilters() }
     val scratchPath = remember { Path() }
 
-    val curMoodRef = remember { arrayOf(targetMood) }
-    val prevMoodRef = remember { arrayOf(targetMood) }
-    val blendRef = remember { floatArrayOf(1f) }
     val timeSecRef = remember { floatArrayOf(0f) }
     val energyRef = remember { floatArrayOf(0.20f) }
     val bassRef = remember { floatArrayOf(0f) }
     val highRef = remember { floatArrayOf(0f) }
     val visRef = remember { floatArrayOf(0f) }
     var frameTick by remember { mutableIntStateOf(0) }
-    var shaderTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(targetMood) {
-        if (targetMood != curMoodRef[0]) {
-            prevMoodRef[0] = curMoodRef[0]
-            prevSim.ensureMood(prevMoodRef[0])
-            curMoodRef[0] = targetMood
-            curSim.ensureMood(targetMood)
-            blendRef[0] = 0f
-        }
+        pool.setTarget(targetMood)
     }
 
-    // Weather simulation runs at steady natural 1.0x speed even when paused (no crawl/stutter!).
-    // Audio rhythm only modulates ambient glow/intensity — never accelerates or reverses time.
     LaunchedEffect(enabled, animationsActive) {
         if (!enabled || !animationsActive) {
             visRef[0] = 0f
             return@LaunchedEffect
         }
         var lastNanos = 0L
-        var lastShaderNanos = 0L
+        var lastBackdropNotify = 0L
         while (true) {
             withFrameNanos { now ->
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
@@ -632,16 +813,12 @@ fun rememberMoodEffectsState(
 
                 val t = timeSecRef[0] + dt
                 timeSecRef[0] = t
-                if (blendRef[0] < 1f) {
-                    blendRef[0] = (blendRef[0] + dt / 1.4f).coerceAtMost(1f)
-                    prevSim.step(prevMoodRef[0], dt, t)
-                }
-                curSim.step(curMoodRef[0], dt, t)
+                val isTransitioning = pool.step(dt, t, highRef[0])
 
                 frameTick++
-                if (lastShaderNanos == 0L || (now - lastShaderNanos) >= 40_000_000L) {
-                    lastShaderNanos = now
-                    shaderTick++
+                val notifyInterval = if (isTransitioning) 16_000_000L else 32_000_000L
+                if (lastBackdropNotify == 0L || (now - lastBackdropNotify) >= notifyInterval) {
+                    lastBackdropNotify = now
                     latestOnTick()
                 }
             }
@@ -651,19 +828,14 @@ fun rememberMoodEffectsState(
     return remember(enabled, sprites) {
         MoodEffectsState(
             active = enabled,
-            currentMood = { curMoodRef[0] },
-            previousMood = { prevMoodRef[0] },
-            transitionProgress = { blendRef[0] },
+            pool = pool,
             timeSec = { timeSecRef[0] },
             energy = { energyRef[0] },
             bassPulse = { bassRef[0] },
             highPulse = { highRef[0] },
             visibilityAlpha = { visRef[0] },
             frameTick = { frameTick },
-            shaderTick = { shaderTick },
             sprites = sprites,
-            curSim = curSim,
-            prevSim = prevSim,
             tints = tints,
             scratchPath = scratchPath,
             primaryColor = { latestPri() },
@@ -678,14 +850,14 @@ fun MoodBackdropLayer(modifier: Modifier = Modifier) {
     if (!state.active) return
 
     PlatformMoodBackdropCanvas(
-        frameTickProvider = state.shaderTick,
-        currentMoodIndexProvider = { state.currentMood().index },
-        previousMoodIndexProvider = { state.previousMood().index },
-        transitionProgressProvider = state.transitionProgress,
+        frameTickProvider = state.frameTick,
+        slotCountProvider = { state.pool.activeCount },
+        slotMoodsProvider = { state.pool.moodIndices },
+        slotWeightsProvider = { state.pool.normWeights },
+        slotHighPulsesProvider = { state.pool.slotHighPulses },
         timeSecProvider = state.timeSec,
         energyProvider = state.energy,
         bassPulseProvider = state.bassPulse,
-        highPulseProvider = state.highPulse,
         alphaProvider = state.visibilityAlpha,
         primaryColorProvider = state.primaryColor,
         secondaryColorProvider = state.secondaryColor,
@@ -702,21 +874,17 @@ fun MoodBackdropLayer(modifier: Modifier = Modifier) {
         val sec = state.secondaryColor()
         val hi = lerp(pri, Color.White, 0.72f)
         state.tints.sync(pri, sec, hi)
-        val mix = state.transitionProgress()
-        val cur = state.currentMood()
-        val prev = state.previousMood()
-        if (mix < 0.999f && prev != cur) {
-            drawMoodParticles(prev, state.prevSim, foreground = false, t = t, alpha = vis * (1f - mix), highP = state.highPulse(), sprites = state.sprites, tints = state.tints, scratchPath = state.scratchPath, pri = pri, sec = sec, hi = hi)
+        val pool = state.pool
+        val highP = state.highPulse()
+        for (i in 0 until MoodCrossfadePool.MAX_SLOTS) {
+            val m = pool.moods[i] ?: continue
+            val w = pool.normWeights[i]
+            if (w <= 0.005f) continue
+            drawMoodParticles(m, pool.sims[i], foreground = false, t = t, alpha = vis * w, sprites = state.sprites, tints = state.tints, scratchPath = state.scratchPath, pri = pri, hi = hi, highP = highP)
         }
-        drawMoodParticles(cur, state.curSim, foreground = false, t = t, alpha = vis * mix, highP = state.highPulse(), sprites = state.sprites, tints = state.tints, scratchPath = state.scratchPath, pri = pri, sec = sec, hi = hi)
     }
 }
 
-/**
- * Sparse foreground depth plane rendered gently over the player disc stage.
- * Keeps backdrop-only moods (bokeh, cosmic starfield/comet, window drops, lightning) off the disc
- * and softens alpha near the vinyl center so album art stays razor-crisp.
- */
 @Composable
 fun MoodForegroundSlot(
     zIndex: Float = 9.5f,
@@ -734,13 +902,14 @@ fun MoodForegroundSlot(
         val sec = state.secondaryColor()
         val hi = lerp(pri, Color.White, 0.72f)
         state.tints.sync(pri, sec, hi)
-        val mix = state.transitionProgress()
-        val cur = state.currentMood()
-        val prev = state.previousMood()
-        if (mix < 0.999f && prev != cur) {
-            drawMoodParticles(prev, state.prevSim, foreground = true, t = t, alpha = vis * (1f - mix), highP = state.highPulse(), sprites = state.sprites, tints = state.tints, scratchPath = state.scratchPath, pri = pri, sec = sec, hi = hi)
+        val pool = state.pool
+        val highP = state.highPulse()
+        for (i in 0 until MoodCrossfadePool.MAX_SLOTS) {
+            val m = pool.moods[i] ?: continue
+            val w = pool.normWeights[i]
+            if (w <= 0.005f) continue
+            drawMoodParticles(m, pool.sims[i], foreground = true, t = t, alpha = vis * w, sprites = state.sprites, tints = state.tints, scratchPath = state.scratchPath, pri = pri, hi = hi, highP = highP)
         }
-        drawMoodParticles(cur, state.curSim, foreground = true, t = t, alpha = vis * mix, highP = state.highPulse(), sprites = state.sprites, tints = state.tints, scratchPath = state.scratchPath, pri = pri, sec = sec, hi = hi)
     }
 }
 
@@ -756,11 +925,19 @@ private fun wrap01(v: Float): Float {
     return if (r < 0f) r + 1f else r
 }
 
+private fun wrapRange(v: Float, lo: Float, hi: Float): Float {
+    val span = hi - lo
+    var r = (v - lo) % span
+    if (r < 0f) r += span
+    return lo + r
+}
+
 private fun discEdgeAttenuation(x: Float, y: Float, w: Float, h: Float): Float {
     val r = hypot((x - w * 0.5f) / (w * 0.44f), (y - h * 0.5f) / (h * 0.44f))
     return ((r - 0.35f) / 0.65f).coerceIn(0.24f, 1f)
 }
 
+/** Sub-pixel floating-point sprite draw (eliminates 1px micro-stutter on slow rain/dust/spores!). */
 private fun DrawScope.drawSpriteAt(
     bmp: ImageBitmap,
     cx: Float,
@@ -768,17 +945,20 @@ private fun DrawScope.drawSpriteAt(
     radius: Float,
     filter: ColorFilter,
     alpha: Float,
+    quality: FilterQuality = FilterQuality.Low,
 ) {
     if (alpha <= 0.005f || radius <= 0.4f) return
     val d = (radius * 2f).roundToInt().coerceAtLeast(1)
-    drawImage(
-        image = bmp,
-        dstOffset = IntOffset((cx - radius).roundToInt(), (cy - radius).roundToInt()),
-        dstSize = IntSize(d, d),
-        alpha = alpha.coerceIn(0f, 1f),
-        colorFilter = filter,
-        filterQuality = FilterQuality.Low,
-    )
+    translate(left = cx - radius, top = cy - radius) {
+        drawImage(
+            image = bmp,
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(d, d),
+            alpha = alpha.coerceIn(0f, 1f),
+            colorFilter = filter,
+            filterQuality = quality,
+        )
+    }
 }
 
 private fun DrawScope.drawAiryDiffractionStar(
@@ -792,20 +972,13 @@ private fun DrawScope.drawAiryDiffractionStar(
     drawSpriteAt(glow, cx, cy, r, filter, alpha)
     val spikeLen = (r * 2.8f).roundToInt().coerceAtLeast(2)
     val spikeThick = maxOf(1, (r * 0.22f).roundToInt())
-    drawImage(
-        image = glow,
-        dstOffset = IntOffset((cx - spikeLen * 0.5f).roundToInt(), (cy - spikeThick * 0.5f).roundToInt()),
-        dstSize = IntSize(spikeLen, spikeThick),
-        alpha = (alpha * 0.72f).coerceIn(0f, 1f),
-        filterQuality = FilterQuality.Low,
-    )
-    drawImage(
-        image = glow,
-        dstOffset = IntOffset((cx - spikeThick * 0.5f).roundToInt(), (cy - spikeLen * 0.5f).roundToInt()),
-        dstSize = IntSize(spikeThick, spikeLen),
-        alpha = (alpha * 0.72f).coerceIn(0f, 1f),
-        filterQuality = FilterQuality.Low,
-    )
+    val a = (alpha * 0.72f).coerceIn(0f, 1f)
+    translate(left = cx - spikeLen * 0.5f, top = cy - spikeThick * 0.5f) {
+        drawImage(glow, IntOffset.Zero, IntSize(spikeLen, spikeThick), alpha = a, filterQuality = FilterQuality.Low)
+    }
+    translate(left = cx - spikeThick * 0.5f, top = cy - spikeLen * 0.5f) {
+        drawImage(glow, IntOffset.Zero, IntSize(spikeThick, spikeLen), alpha = a, filterQuality = FilterQuality.Low)
+    }
 }
 
 private fun DrawScope.drawFractalBolt(
@@ -817,31 +990,36 @@ private fun DrawScope.drawFractalBolt(
     seed: Int,
     glow: Color,
     alpha: Float,
+    sim: MoodParticleSimulation,
     scratchPath: Path,
 ) {
     if (alpha <= 0.04f) return
-    var pts = arrayOf(Offset(x0, y0), Offset(x1, y1))
+    val bx = sim.boltX
+    val by = sim.boltY
+    bx[0] = x0; by[0] = y0
+    bx[16] = x1; by[16] = y1
+    var step = 16
     var d = disp
-    for (it in 0 until 4) {
-        val next = Array(pts.size * 2 - 1) { Offset.Zero }
-        for (i in 0 until pts.lastIndex) {
-            val a = pts[i]
-            val b = pts[i + 1]
-            next[i * 2] = a
-            next[i * 2 + 1] = Offset(
-                (a.x + b.x) * 0.5f + (moodHash(seed + it * 97 + i * 31) - 0.5f) * d,
-                (a.y + b.y) * 0.5f + (moodHash(seed + it * 131 + i * 17) - 0.5f) * d * 0.35f,
-            )
+    var level = 0
+    while (step > 1) {
+        val half = step shr 1
+        var i = 0
+        while (i < 16) {
+            val mid = i + half
+            bx[mid] = (bx[i] + bx[i + step]) * 0.5f + (moodHash(seed + level * 97 + i * 31) - 0.5f) * d
+            by[mid] = (by[i] + by[i + step]) * 0.5f + (moodHash(seed + level * 131 + i * 17) - 0.5f) * d * 0.35f
+            i += step
         }
-        next[next.lastIndex] = pts.last()
-        pts = next
+        step = half
         d *= 0.52f
+        level++
     }
     scratchPath.reset()
-    pts.forEachIndexed { idx, pt -> if (idx == 0) scratchPath.moveTo(pt.x, pt.y) else scratchPath.lineTo(pt.x, pt.y) }
-    drawPath(scratchPath, glow.copy(alpha = 0.18f * alpha), style = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    drawPath(scratchPath, glow.copy(alpha = 0.48f * alpha), style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    drawPath(scratchPath, Color.White.copy(alpha = 0.92f * alpha), style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    scratchPath.moveTo(bx[0], by[0])
+    for (i in 1..16) scratchPath.lineTo(bx[i], by[i])
+    drawPath(scratchPath, glow.copy(alpha = 0.18f * alpha), style = BOLT_GLOW_STROKE)
+    drawPath(scratchPath, glow.copy(alpha = 0.48f * alpha), style = BOLT_MID_STROKE)
+    drawPath(scratchPath, Color.White.copy(alpha = 0.92f * alpha), style = BOLT_CORE_STROKE)
 }
 
 internal fun DrawScope.drawMoodParticles(
@@ -850,13 +1028,12 @@ internal fun DrawScope.drawMoodParticles(
     foreground: Boolean,
     t: Float,
     alpha: Float,
-    highP: Float,
     sprites: MoodSpriteAtlas,
     tints: CachedTintFilters,
     scratchPath: Path,
     pri: Color,
-    sec: Color,
     hi: Color,
+    highP: Float,
 ) {
     if (alpha <= 0.01f) return
     val w = size.width
@@ -876,11 +1053,45 @@ internal fun DrawScope.drawMoodParticles(
                 val edge = if (foreground) discEdgeAttenuation(x, y, w, h) else 1f
                 val len = (20f + 54f * d) * hScale
                 val dx = -len * 0.16f
-                val baseA = (0.09f + 0.22f * d) * (if (foreground) 0.42f * edge else 0.92f) * alpha
-                // Tapered rain streak: faint tail + brighter tip (zero Brush allocations)
+                val baseA = (0.09f + 0.22f * d) * (if (foreground) 0.40f * edge else 0.92f) * alpha
                 val sw = 0.6f + 1.2f * d
                 drawLine(hi.copy(alpha = baseA * 0.42f), Offset(x, y), Offset(x + dx * 0.62f, y + len * 0.62f), strokeWidth = sw * 0.72f, cap = StrokeCap.Round)
                 drawLine(hi.copy(alpha = baseA), Offset(x + dx * 0.56f, y + len * 0.56f), Offset(x + dx, y + len), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+            if (!foreground) {
+                for (i in 0 until sim.dropCount) {
+                    val dwF = (14f * sim.dropScale[i] * hScale).coerceAtLeast(6f)
+                    val dhF = (dwF * 1.48f).coerceAtLeast(9f)
+                    val dw = dwF.roundToInt()
+                    val dh = dhF.roundToInt()
+                    val dxF = sim.dropX[i] * w
+                    val dyF = sim.dropY[i] * h
+                    val edgeFade = ((sim.dropY[i] + 0.08f) / 0.16f).coerceIn(0f, 1f) * ((1.08f - sim.dropY[i]) / 0.16f).coerceIn(0f, 1f)
+                    val da = (0.76f * edgeFade * alpha).coerceIn(0f, 1f)
+                    if (da <= 0.02f) continue
+
+                    // 3-segment gently meandering, fading wet rivulet trail (no hard top cut!)
+                    val trailH = 62f * sim.dropScale[i] * hScale
+                    val tw = maxOf(1.1f, dwF * 0.13f)
+                    val ph = sim.dropPhase[i]
+                    val sx0 = dxF + sin(ph) * 2.2f
+                    val sx1 = dxF + sin(ph + 1.1f) * 3.0f
+                    val sx2 = dxF + sin(ph + 2.2f) * 1.8f
+                    drawLine(hi.copy(alpha = 0.05f * da), Offset(sx0, dyF - trailH), Offset(sx1, dyF - trailH * 0.62f), strokeWidth = tw * 0.65f, cap = StrokeCap.Round)
+                    drawLine(hi.copy(alpha = 0.11f * da), Offset(sx1, dyF - trailH * 0.62f), Offset(sx2, dyF - trailH * 0.28f), strokeWidth = tw * 0.85f, cap = StrokeCap.Round)
+                    drawLine(hi.copy(alpha = 0.18f * da), Offset(sx2, dyF - trailH * 0.28f), Offset(dxF, dyF + dhF * 0.20f), strokeWidth = tw, cap = StrokeCap.Round)
+
+                    for (b in 1..3) {
+                        val bRad = maxOf(1.5f, dwF * (0.14f - b * 0.02f))
+                        val by = dyF - trailH * (b * 0.28f)
+                        val bx = dxF + sin(ph + b * 2.1f) * 2.4f
+                        drawSpriteAt(sprites.rainBead, bx, by, bRad, tints.rainTintFilter, da * (0.72f - b * 0.15f))
+                    }
+                    // Sub-pixel floating-point teardrop placement (zero 1px micro-stutter!)
+                    translate(left = dxF - dwF * 0.5f, top = dyF - dhF * 0.5f) {
+                        drawImage(sprites.rainDrop, IntOffset.Zero, IntSize(dw, dh), alpha = da, colorFilter = tints.rainTintFilter, filterQuality = FilterQuality.Medium)
+                    }
+                }
             }
         }
         TrackMood.GOLDEN_HOUR -> {
@@ -927,49 +1138,46 @@ internal fun DrawScope.drawMoodParticles(
                 val y = sim.y[i] * h
                 val edge = if (foreground) discEdgeAttenuation(x, y, w, h) else 1f
                 val len = (10f + 26f * d) * hScale
-                val curl = (moodHash(seed + i * 31) - 0.5f) * 20f * d
+                val cOff = sim.curl[i]
                 val sw = 0.9f + 1.6f * d
-                // Two-segment curved ember tail using zero Path allocations
-                drawLine(emberPri.copy(alpha = 0.28f * d * edge * alpha), Offset(x + curl * 0.55f, y + len), Offset(x - curl * 0.22f, y + len * 0.46f), strokeWidth = sw * 0.7f, cap = StrokeCap.Round)
-                drawLine(emberPri.copy(alpha = 0.46f * d * edge * alpha), Offset(x - curl * 0.22f, y + len * 0.46f), Offset(x, y), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(emberPri.copy(alpha = 0.28f * d * edge * alpha), Offset(x + cOff * 0.55f, y + len), Offset(x - cOff * 0.22f, y + len * 0.46f), strokeWidth = sw * 0.7f, cap = StrokeCap.Round)
+                drawLine(emberPri.copy(alpha = 0.46f * d * edge * alpha), Offset(x - cOff * 0.22f, y + len * 0.46f), Offset(x, y), strokeWidth = sw, cap = StrokeCap.Round)
                 drawSpriteAt(sprites.glow, x, y, (2.2f + 5.8f * d) * hScale, tints.emberFilter, 0.72f * d * edge * alpha)
             }
             val ashCount = if (foreground) 4 else 10
             for (i in 0 until ashCount) {
-                val ax = sim.x[(52 + i) % 72] * w
-                val ay = sim.y[(52 + i) % 72] * h
-                val sz = (1.6f + moodHash(seed + 900 + i * 29) * 3.0f) * hScale
+                val idx = 52 + i
+                val ax = sim.x[idx] * w
+                val ay = sim.y[idx] * h
+                val sz = (1.6f + sim.sizeRnd[idx] * 3.0f) * hScale
                 rotate(degrees = t * 24f + i * 41f, pivot = Offset(ax, ay)) {
                     drawOval(Color(0xFF0E0505).copy(alpha = 0.50f * alpha), Offset(ax - sz, ay - sz * 0.45f), Size(sz * 2f, sz * 0.9f))
                 }
             }
         }
         TrackMood.COSMIC_AMBIENT -> {
-            // Cosmic starfield & comet live strictly behind the disc so album art stays clean.
             if (foreground) return
-            val starCols = arrayOf(Color(0xFFCADBFF), Color.White, Color(0xFFFFF1DA), Color(0xFFFFD3A0), Color(0xFF9AC5FF))
-            for (i in 0 until 130) {
-                val x = wrap01(moodHash(seed + i * 11) + t * 0.0018f) * w
-                val y = moodHash(seed + i * 13) * h
-                val mag = moodHash(seed + i * 19).pow(3.4f)
+            for (i in 0 until sim.starCount) {
+                val mag = sim.starMag[i]
                 val twinkle = 0.74f + 0.26f * sin(t * (1.2f + mag * 2.5f) + i)
-                drawCircle(starCols[i % starCols.size].copy(alpha = (0.22f + mag * 0.70f) * twinkle * alpha), 0.5f + mag * 2.0f, Offset(x, y))
+                drawCircle(STAR_COLORS[sim.starColorIdx[i]].copy(alpha = (0.22f + mag * 0.70f) * twinkle * alpha), 0.5f + mag * 2.0f, Offset(sim.starX[i] * w, sim.starY[i] * h))
             }
-            val progress = wrap01(t * 0.050f)
-            val sx = w * (1.06f - progress * 0.88f)
-            val sy = h * (0.08f + progress * 0.32f)
-            val tailLen = w * 0.16f
-            rotate(degrees = -28f, pivot = Offset(sx, sy)) {
-                drawImage(
-                    image = sprites.glow,
-                    dstOffset = IntOffset(sx.roundToInt(), (sy - 4.5f * hScale).roundToInt()),
-                    dstSize = IntSize(tailLen.roundToInt().coerceAtLeast(4), (9f * hScale).roundToInt().coerceAtLeast(2)),
-                    alpha = (0.58f * alpha).coerceIn(0f, 1f),
-                    colorFilter = tints.secFilter,
-                    filterQuality = FilterQuality.Low,
-                )
+            val progress = wrap01(t * 0.048f)
+            val cometFade = (progress / 0.14f).coerceIn(0f, 1f) * ((1f - progress) / 0.18f).coerceIn(0f, 1f)
+            if (cometFade > 0.01f) {
+                val sx = w * (1.06f - progress * 0.88f)
+                val sy = h * (0.08f + progress * 0.32f)
+                val tailLen = (w * 0.16f).roundToInt().coerceAtLeast(4)
+                val tailH = (9f * hScale).roundToInt().coerceAtLeast(2)
+                translate(left = sx, top = sy) {
+                    rotate(degrees = -28f, pivot = Offset.Zero) {
+                        translate(left = 0f, top = -tailH * 0.5f) {
+                            drawImage(sprites.glow, IntOffset.Zero, IntSize(tailLen, tailH), alpha = (0.58f * cometFade * alpha).coerceIn(0f, 1f), colorFilter = tints.secFilter, filterQuality = FilterQuality.Low)
+                        }
+                    }
+                }
+                drawAiryDiffractionStar(sprites.glow, sx, sy, 9.5f * hScale, tints.secFilter, 0.84f * cometFade * alpha)
             }
-            drawAiryDiffractionStar(sprites.glow, sx, sy, 9.5f * hScale, tints.secFilter, 0.84f * alpha)
             for (i in 0 until 4) {
                 val sx2 = (0.10f + moodHash(seed + i * 37) * 0.80f) * w
                 val sy2 = (0.08f + moodHash(seed + i * 43) * 0.68f) * h
@@ -978,20 +1186,20 @@ internal fun DrawScope.drawMoodParticles(
             }
         }
         TrackMood.CITY_BOKEH -> {
-            // Optical street bokeh stays strictly behind the vinyl disc.
             if (foreground) return
-            val filters = arrayOf(tints.hiFilter, tints.priFilter, tints.secFilter, tints.orangeFilter)
+            val filters = tints.bokehFilters
             for (i in 0 until 20) {
                 val x = sim.x[i] * w
-                val y = (0.56f + (moodHash(seed + i * 23) - 0.5f) * 0.16f) * h
+                val y = (0.56f + (sim.sizeRnd[i] - 0.5f) * 0.16f) * h
                 val r = (4f + sim.depth[i] * 9f) * hScale
-                drawSpriteAt(sprites.bokeh, x, y, r, filters[i % 4], (0.26f + moodHash(seed + i * 31) * 0.28f) * alpha)
+                drawSpriteAt(sprites.bokeh, x, y, r, filters[i % 4], (0.26f + sim.depth[i] * 0.24f) * alpha)
             }
             for (i in 0 until 14) {
-                val x = sim.x[22 + i] * w
-                val y = (0.12f + moodHash(seed + 400 + i * 29) * 0.72f) * h
-                val r = (14f + sim.depth[22 + i] * 24f) * hScale
-                drawSpriteAt(sprites.bokeh, x, y, r, filters[(i + 1) % 4], (0.16f + moodHash(seed + i * 41) * 0.16f) * alpha)
+                val idx = 22 + i
+                val x = sim.x[idx] * w
+                val y = (0.12f + sim.sizeRnd[idx] * 0.72f) * h
+                val r = (14f + sim.depth[idx] * 24f) * hScale
+                drawSpriteAt(sprites.bokeh, x, y, r, filters[(i + 1) % 4], (0.16f + sim.depth[idx] * 0.14f) * alpha)
             }
         }
         TrackMood.TENDER_BLOSSOM -> {
@@ -1004,7 +1212,7 @@ internal fun DrawScope.drawMoodParticles(
                 val y = sim.y[i] * h
                 val edge = if (foreground) discEdgeAttenuation(x, y, w, h) else 1f
                 val sz = (10f + (if (foreground) 30f else 21f) * d) * hScale
-                val rot = moodHash(seed + i * 31) * 360f + t * (16f + 16f * d)
+                val rot = sim.phase[i] * 57.3f + t * (16f + 16f * d)
                 val squashY = 0.38f + 0.62f * abs(sin(t * 1.05f + sim.phase[i]))
                 translate(left = x, top = y) {
                     rotate(degrees = rot, pivot = Offset.Zero) {
@@ -1016,14 +1224,9 @@ internal fun DrawScope.drawMoodParticles(
             }
         }
         TrackMood.STORMY_DRAMA -> {
-            if (!foreground) {
-                val wave = sin(t * 1.1f) * sin(t * 2.5f + 1.1f)
-                val flash = (wave.coerceAtLeast(0f).pow(12f) + highP * 0.32f).coerceIn(0f, 1f) * alpha
-                if (flash > 0.05f) {
-                    val slot = (t / 4.2f).toInt()
-                    val bx = w * (0.28f + moodHash(slot * 71) * 0.48f)
-                    drawFractalBolt(bx, 0f, bx - w * 0.12f, h * 0.60f, 54f * hScale, 911 + slot * 17, hi, flash, scratchPath)
-                }
+            if (!foreground && sim.lightningFlash > 0.04f) {
+                val bx = w * sim.lightningBoltX
+                drawFractalBolt(bx, 0f, bx - w * 0.12f, h * 0.60f, 54f * hScale, sim.lightningSeed, hi, sim.lightningFlash * alpha, sim, scratchPath)
             }
             val count = if (foreground) 8 else 48
             val start = if (foreground) 52 else 0
@@ -1042,15 +1245,14 @@ internal fun DrawScope.drawMoodParticles(
         }
         TrackMood.COZY_HEARTH -> {
             if (!foreground) {
-                // Soft out-of-focus warm Edison fairy lights strictly on the backdrop
                 for (i in 0 until 12) {
                     val u = 0.06f + i / 11f * 0.88f
                     val x = u * w
                     val sag = sin(i / 11f * PI.toFloat()) * 42f * hScale
-                    val y = h * 0.16f + sag + (moodHash(seed + i * 11) - 0.5f) * 10f
-                    val r = (18f + moodHash(seed + i * 17) * 12f) * hScale
+                    val y = h * 0.16f + sag + (sim.sizeRnd[i] - 0.5f) * 10f
+                    val r = (18f + sim.depth[i] * 12f) * hScale
                     val sway = 0.82f + 0.18f * sin(t * 1.4f + i)
-                    drawSpriteAt(sprites.glow, x, y, r, tints.warmAmberFilter, (0.12f + moodHash(seed + i * 19) * 0.08f) * sway * alpha)
+                    drawSpriteAt(sprites.glow, x, y, r, tints.warmAmberFilter, (0.12f + sim.sizeRnd[i] * 0.08f) * sway * alpha)
                 }
             }
             val count = if (foreground) 5 else 24
@@ -1083,13 +1285,12 @@ internal fun DrawScope.drawMoodParticles(
     }
 }
 
-/**
- * Shared graceful Compose fallback when AGSL/SkSL RuntimeShader is unavailable (Android < 13 / software render).
- */
 @Composable
 internal fun FallbackMoodBackdropCanvas(
     frameTickProvider: () -> Int,
-    currentMoodIndexProvider: () -> Int,
+    slotMoodsProvider: () -> IntArray,
+    slotWeightsProvider: () -> FloatArray,
+    slotCountProvider: () -> Int,
     timeSecProvider: () -> Float,
     alphaProvider: () -> Float,
     primaryColorProvider: () -> Color,
@@ -1100,25 +1301,31 @@ internal fun FallbackMoodBackdropCanvas(
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTickProvider()
         val vis = alphaProvider().coerceIn(0f, 1f)
-        if (vis <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
+        val count = slotCountProvider()
+        if (vis <= 0.01f || count <= 0 || size.width <= 1f || size.height <= 1f) return@Canvas
         val pri = primaryColorProvider()
         val sec = secondaryColorProvider()
         val t = timeSecProvider()
-        val mode = currentMoodIndexProvider()
+        val moods = slotMoodsProvider()
+        val weights = slotWeightsProvider()
         val xShift = sin(t * 0.35f) * size.width * 0.08f
-        val yPos = when (mode) {
-            3, 8 -> size.height * 0.92f
-            9 -> size.height * 0.34f
-            else -> size.height * 0.56f
-        }
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(pri.copy(alpha = 0.24f * vis), sec.copy(alpha = 0.12f * vis), Color.Transparent),
-                center = Offset(size.width * 0.5f + xShift, yPos),
+        for (i in 0 until count) {
+            val w = weights[i]
+            if (w <= 0.005f || moods[i] < 0) continue
+            val yPos = when (moods[i]) {
+                3, 8 -> size.height * 0.92f
+                9 -> size.height * 0.34f
+                else -> size.height * 0.56f
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(pri.copy(alpha = 0.24f * vis * w), sec.copy(alpha = 0.12f * vis * w), Color.Transparent),
+                    center = Offset(size.width * 0.5f + xShift, yPos),
+                    radius = size.maxDimension * 0.68f,
+                ),
                 radius = size.maxDimension * 0.68f,
-            ),
-            radius = size.maxDimension * 0.68f,
-            center = Offset(size.width * 0.5f + xShift, yPos),
-        )
+                center = Offset(size.width * 0.5f + xShift, yPos),
+            )
+        }
     }
 }

@@ -7,6 +7,7 @@ import com.platter.music.domain.model.TrackMood
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.DesktopPlaybackBackend
 import com.platter.music.ui.player.MOOD_OVERLAY_AGSL_SHADER
+import com.platter.music.ui.player.MoodCrossfadePool
 import com.platter.music.ui.player.MoodParticleSimulation
 import org.jetbrains.skia.RuntimeEffect
 import org.junit.Assert.assertEquals
@@ -128,15 +129,72 @@ class MoodClassifierTest {
         sim.ensureMood(TrackMood.MELANCHOLIC_RAIN)
         val startY = sim.y[0]
         val startX = sim.x[0]
+        val startDropY = sim.dropY[0]
         var t = 0f
         repeat(10) {
             t += 0.016f
             sim.step(TrackMood.MELANCHOLIC_RAIN, 0.016f, t)
         }
+        val span = 1.28f
         val expectedDy = sim.speed[0] * 0.16f
-        val actualDy = ((sim.y[0] - startY) + 1f) % 1f
-        val actualDx = ((startX - sim.x[0]) + 1f) % 1f
+        val actualDy = ((sim.y[0] - startY) + span) % span
+        val actualDx = ((startX - sim.x[0]) + span) % span
+        val dropDy = ((sim.dropY[0] - startDropY) + 1.32f) % 1.32f
         org.junit.Assert.assertEquals(expectedDy, actualDy, 0.002f)
         org.junit.Assert.assertEquals(expectedDy * 0.16f, actualDx, 0.002f)
+        org.junit.Assert.assertTrue("Hero glass drop must move downward", dropDy > 0f)
+    }
+
+    @Test
+    fun `crossfade pool handles rapid switches with normalized convex weights`() {
+        val pool = MoodCrossfadePool(TrackMood.MELANCHOLIC_RAIN)
+        pool.setTarget(TrackMood.EUPHORIC_ELECTRIC)
+        var t = 0f
+        repeat(20) {
+            t += 0.016f
+            pool.step(0.016f, t, 0f)
+            val sum = (0 until MoodCrossfadePool.MAX_SLOTS).sumOf { pool.normWeights[it].toDouble() }.toFloat()
+            assertEquals(1.0f, sum, 0.002f)
+        }
+        val electricMidWeight = pool.normWeights[pool.activeSlot]
+        org.junit.Assert.assertTrue("Incoming mood must fade in smoothly", electricMidWeight in 0.02f..0.95f)
+
+        // Rapid switch A -> B -> C while B is mid-fade must keep B alive smoothly!
+        pool.setTarget(TrackMood.DARK_RAGE)
+        t += 0.016f
+        pool.step(0.016f, t, 0f)
+        val sumAfterSkip = (0 until MoodCrossfadePool.MAX_SLOTS).sumOf { pool.normWeights[it].toDouble() }.toFloat()
+        assertEquals(1.0f, sumAfterSkip, 0.002f)
+        org.junit.Assert.assertTrue(
+            "Both previous moods stay active during rapid skip",
+            pool.moods.count { it != null } >= 2,
+        )
+
+        // Settle completely -> only final target remains
+        repeat(150) {
+            t += 0.016f
+            pool.step(0.016f, t, 0f)
+        }
+        assertEquals(TrackMood.DARK_RAGE, pool.moods[pool.activeSlot])
+        assertEquals(1.0f, pool.normWeights[pool.activeSlot], 0.001f)
+        assertEquals(1, pool.moods.count { it != null })
+    }
+
+    @Test
+    fun `storm lightning never teleports mid-flash`() {
+        val sim = MoodParticleSimulation()
+        sim.ensureMood(TrackMood.STORMY_DRAMA)
+        sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.1f, highPulse = 0.9f)
+        val initialX = sim.lightningBoltX
+        val initialSeed = sim.lightningSeed
+        val initialFlash = sim.lightningFlash
+        org.junit.Assert.assertTrue(initialFlash > 0.5f)
+        // Trigger high beats during active flash -> bolt stays anchored and decays smoothly!
+        repeat(10) {
+            sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.2f + it * 0.016f, highPulse = 0.95f)
+            assertEquals(initialX, sim.lightningBoltX, 0.0001f)
+            assertEquals(initialSeed, sim.lightningSeed)
+        }
+        org.junit.Assert.assertTrue(sim.lightningFlash < initialFlash)
     }
 }

@@ -59,7 +59,7 @@ class ScrubAudioBufferProcessor(
 
     override fun onFlush() {
         rhythmAnalyzer.reset(activeSampleRate.get())
-        scrubBuffer.updateRhythm(AudioRhythmSnapshot.ZERO)
+        scrubBuffer.clearRhythmDelay()
     }
 
     private fun readNormalizedSample(src: ByteBuffer, offset: Int, encoding: Int): Float = when (encoding) {

@@ -324,13 +324,13 @@ expect fun PlatformHolidayDiscFrostOverlay(
 @Composable
 expect fun PlatformMoodBackdropCanvas(
     frameTickProvider: () -> Int,
-    currentMoodIndexProvider: () -> Int,
-    previousMoodIndexProvider: () -> Int,
-    transitionProgressProvider: () -> Float,
+    slotCountProvider: () -> Int,
+    slotMoodsProvider: () -> IntArray,
+    slotWeightsProvider: () -> FloatArray,
+    slotHighPulsesProvider: () -> FloatArray,
     timeSecProvider: () -> Float,
     energyProvider: () -> Float,
     bassPulseProvider: () -> Float,
-    highPulseProvider: () -> Float,
     alphaProvider: () -> Float,
     primaryColorProvider: () -> Color,
     secondaryColorProvider: () -> Color,

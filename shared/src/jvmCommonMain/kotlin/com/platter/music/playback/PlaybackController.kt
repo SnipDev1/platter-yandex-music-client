@@ -2681,7 +2681,7 @@ class PlaybackController(
             pendingAutoWave = null
             val nextTrack = snapshot.queue.getOrNull(nextIdx) ?: return
             prefetchNextJob = scope.launch {
-                delay(1_500L)
+                delay(300L)
                 val source = runPlaybackCatching {
                     getValidPrefetchedSource(nextTrack) ?: repository.resolvePlayableSource(nextTrack).also {
                         cachePrefetchedSource(nextTrack, it)
@@ -2810,7 +2810,7 @@ class PlaybackController(
             val settings = prefs.settings.value
             if (!settings.autoPreloadQueueEnabled || _state.value.currentTrack?.id != expectedCurId) return@launch
             if (settings.autoPreloadWifiOnly && backend.isMeteredConnection()) return@launch
-            delay(1_100L)
+            delay(350L)
             for (tr in upcoming) {
                 val live = _state.value
                 if (isRoomParticipant || live.isRemoteMirror || live.currentTrack?.id != expectedCurId) break

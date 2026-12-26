@@ -5,6 +5,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -52,6 +55,42 @@ class PlatterPlaybackService : MediaSessionService() {
     private var streamClient: OkHttpClient? = null
     private var lastSyncedButtonsKey: Triple<Boolean, Boolean, Int>? = null
     private var playbackWakeLock: PowerManager.WakeLock? = null
+    private var audioManager: AudioManager? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+
+    private fun refreshOutputLatency() {
+        val am = audioManager ?: return
+        val app = application as PlatterApp
+        val frames = am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: 256
+        val sr = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()?.coerceAtLeast(8_000) ?: 48_000
+        val burstMs = ((frames * 2_000L) / sr).toInt().coerceIn(8, 60)
+        val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        var routeMs = 10
+        var priority = 0
+        for (d in devices) {
+            val (candPri, candMs) = when (d.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> 60 to 165
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                AudioDeviceInfo.TYPE_BLE_BROADCAST -> 58 to 35
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 55 to 110
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_USB_DEVICE -> 50 to 12
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_WIRED_HEADSET -> 45 to 6
+                AudioDeviceInfo.TYPE_HDMI,
+                AudioDeviceInfo.TYPE_HDMI_ARC,
+                AudioDeviceInfo.TYPE_HDMI_EARC -> 40 to 60
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 10 to 10
+                else -> 0 to 10
+            }
+            if (candPri > priority) {
+                priority = candPri
+                routeMs = candMs
+            }
+        }
+        app.scrubAudioBuffer.setOutputLatencyMs(burstMs + routeMs)
+    }
 
     private fun updateWakeLock(shouldHold: Boolean) {
         if (shouldHold) {
@@ -85,6 +124,23 @@ class PlatterPlaybackService : MediaSessionService() {
             isAppInForeground = { app.playbackController.isAppInForeground },
         )
         scrubProcessor = processor
+        // Pure event-driven output latency detection (0% polling, 0% battery overhead).
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        audioManager = am
+        if (am != null) {
+            refreshOutputLatency()
+            val cb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    refreshOutputLatency()
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    refreshOutputLatency()
+                }
+            }
+            audioDeviceCallback = cb
+            am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+        }
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -118,7 +174,7 @@ class PlatterPlaybackService : MediaSessionService() {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(20_000, 60_000, 1_500, 3_000)
+            .setBufferDurationsMs(20_000, 60_000, 1_500, 1_200)
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
@@ -325,6 +381,9 @@ class PlatterPlaybackService : MediaSessionService() {
         val app = application as PlatterApp
         app.onServiceSyncTrackState = null
         app.onServiceTimelineReset = null
+        audioDeviceCallback?.let { cb -> audioManager?.unregisterAudioDeviceCallback(cb) }
+        audioDeviceCallback = null
+        audioManager = null
         updateWakeLock(false)
         playbackWakeLock = null
         mediaSession?.run {

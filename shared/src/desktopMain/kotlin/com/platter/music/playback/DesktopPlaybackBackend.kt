@@ -1465,6 +1465,16 @@ class DesktopPlaybackBackend(
                                 val written = runCatching {
                                     currentLine!!.write(writeBuffer, writtenTotal, outBytesToWrite - writtenTotal)
                                 }.getOrDefault(-1)
+                                if (written > 0) {
+                                    val ln = currentLine
+                                    if (ln != null) {
+                                        val bufferedBytes = (ln.bufferSize - ln.available()).coerceAtLeast(0)
+                                        val latencyMs = ((bufferedBytes.toLong() * 1000L) / (OUTPUT_SAMPLE_RATE * OUTPUT_CHANNELS * 2)).toInt()
+                                        if (abs(latencyMs - scrubAudioBuffer.outputLatencyMs) >= 4) {
+                                            scrubAudioBuffer.setOutputLatencyMs(latencyMs)
+                                        }
+                                    }
+                                }
                                 if (written <= 0) {
                                     if (!waitWhilePaused()) return false
                                     if (pendingSeekMs.get() >= 0L) break

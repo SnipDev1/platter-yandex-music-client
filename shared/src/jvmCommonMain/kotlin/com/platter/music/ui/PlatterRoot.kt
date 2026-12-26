@@ -682,9 +682,9 @@ fun PlatterRoot(
     val listeningStats by app.repository.listeningStatsFlow.collectAsStateWithLifecycle()
     val localDeviceTracks by app.repository.localDeviceTracksFlow.collectAsStateWithLifecycle()
     val offlineIds by app.repository.offlineTrackIdsFlow.collectAsStateWithLifecycle(initialValue = emptySet())
-    val energyProvider = remember(app) { { app.scrubAudioBuffer.liveAudioEnergy } }
-    val beatProvider = remember(app) { { app.scrubAudioBuffer.liveBeatPulse } }
-    val rhythmProvider = remember(app) { { app.scrubAudioBuffer.liveRhythm } }
+    val energyProvider = remember(app) { { app.scrubAudioBuffer.currentAudioEnergy() } }
+    val beatProvider = remember(app) { { app.scrubAudioBuffer.currentBeatPulse() } }
+    val rhythmProvider = remember(app) { { app.scrubAudioBuffer.currentRhythm() } }
     val latestListeningStats by rememberUpdatedState(listeningStats)
     val latestCrates by rememberUpdatedState(crates)
     val firstArtistId = playerState.currentTrack?.artistRefs?.firstOrNull()?.id
@@ -1914,19 +1914,26 @@ fun PlatterRoot(
     val moodLyricsLoading = playerState.isLyricsLoading
     LaunchedEffect(settings.moodBackgroundEffectsEnabled, moodTargetTrack?.id, moodLyrics, moodLyricsLoading, isAuthenticated) {
         if (!settings.moodBackgroundEffectsEnabled || moodTargetTrack == null) return@LaunchedEffect
+        // Instant 0ms hit if Groq mood is already cached (avoids intermediate heuristic flash).
+        app.repository.getCachedGroqMood(moodTargetTrack.id)?.let {
+            resolvedTrackMood = it.mood
+            return@LaunchedEffect
+        }
+        if (moodLyricsLoading) return@LaunchedEffect
         val snippet = MoodClassifier.extractLyricsSnippet(moodLyrics)
-        val snap = rhythmProvider()
-        resolvedTrackMood = MoodClassifier.classify(
+        // Pass rhythm = null until track settles so previous track's leftover BPM/energy never flashes the wrong mood.
+        val local = MoodClassifier.classify(
             title = moodTargetTrack.title,
             artists = moodTargetTrack.artists,
             lyricsSnippet = snippet,
-            rhythm = snap,
-        ).mood
-        if (moodLyricsLoading || !isAuthenticated) return@LaunchedEffect
+            rhythm = null,
+        )
+        resolvedTrackMood = local.mood
+        if (!isAuthenticated) return@LaunchedEffect
         val remote = app.repository.resolveTrackMood(
             track = moodTargetTrack,
             lyricsSnippet = snippet,
-            rhythm = snap,
+            rhythm = null,
         )
         if (playerState.currentTrack?.id == moodTargetTrack.id) {
             resolvedTrackMood = remote.mood
