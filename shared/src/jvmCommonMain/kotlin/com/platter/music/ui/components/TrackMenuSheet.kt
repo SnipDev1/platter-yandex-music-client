@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Person
@@ -133,6 +134,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.platter.music.data.api.FriendSummaryDto
 import com.platter.music.data.api.RztLookupState
@@ -1986,53 +1989,132 @@ fun ArtistPickerDialog(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    AlertDialog(
+    val shape = RoundedCornerShape(26.dp)
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = colorScheme.surface,
-        title = { Text(strings.artistsLabel, color = colorScheme.onSurface) },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 380.dp)
+                .liquidGlassSurface(
+                    shape = shape,
+                    isDark = deckColors.isDark,
+                    tint = colorScheme.primary.copy(alpha = 0.08f),
+                    strong = true,
+                ),
+            shape = shape,
+            color = modalGlassContainerColor(deckColors.isDark, moderateGlass = LocalModerateGlass.current).copy(alpha = 0.90f),
+            border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.50f)),
+            shadowElevation = 20.dp,
+        ) {
             Column(
-                modifier = Modifier
-                    .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                artists.forEach { ref ->
-                    Surface(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectArtist(ref) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, colorScheme.outline),
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary.copy(alpha = 0.18f))
+                            .border(0.8.dp, colorScheme.primary.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Text(
+                        text = strings.artistsLabel,
+                        color = colorScheme.onSurface,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = strings.close,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    artists.forEach { ref ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelectArtist(ref) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = if (deckColors.isDark) 0.07f else 0.45f),
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.55f)),
                         ) {
-                            Icon(
-                                Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = ref.name,
-                                color = colorScheme.onSurface,
-                                fontSize = 15.sp,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.primary.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = null,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Text(
+                                    text = ref.name,
+                                    color = colorScheme.onSurface,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.close, color = colorScheme.primary)
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable

@@ -27,6 +27,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -69,14 +70,17 @@ import androidx.compose.foundation.pager.PagerScope
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -169,6 +173,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -303,6 +309,8 @@ import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.PlatterLiveAccent
 import com.platter.music.ui.theme.PlatterTheme
 import com.platter.music.ui.theme.adaptColorSchemeForBackdrop
+import com.platter.music.ui.theme.liquidGlassSurface
+import com.platter.music.ui.theme.modalGlassContainerColor
 import com.platter.music.ui.theme.computeEffectiveBackdropColor
 import com.platter.music.ui.theme.deckColorsFor
 import com.platter.music.ui.theme.formatDurationMs
@@ -403,6 +411,7 @@ fun PlatterRoot(
     var blizzardPassedSwap by remember { mutableStateOf(false) }
     var showListeningRoom by rememberSaveable { mutableStateOf(false) }
     var socialDrawerSettled by remember { mutableStateOf(false) }
+    var socialCanSwipeDismiss by remember { mutableStateOf(true) }
     val isSocialSettled = showListeningRoom && socialDrawerSettled
     var socialHubInitialTab by rememberSaveable { mutableIntStateOf(0) }
     var socialInitialRoute by remember { mutableStateOf<SocialDrawerRoute>(SocialDrawerRoute.Home) }
@@ -1922,8 +1931,7 @@ fun PlatterRoot(
     var snowIsLandscape by remember { mutableStateOf(false) }
     val holidayGlassDecorator = rememberProductionHolidayGlassDecorator(enabled = holidayUiActive)
     val holidaySnowOverlaysBlocked = showSettings || showRecap || showHolidayRecap ||
-        activeRztTrack != null ||
-        (isCollectionTabActive && (openedArtistId != null || openedCrate != null || showSearch))
+        activeRztTrack != null
     val holidaySnowState = rememberHolidaySnowfallState(
         enabled = holidayUiActive && !holidaySnowOverlaysBlocked,
         isDark = deckColors.isDark,
@@ -2825,11 +2833,10 @@ fun PlatterRoot(
                                 }).graphicsLayer {
                                     val topProgress = artistRevealState.floatValue
                                     if (topProgress > 0.001f) {
-                                        val s = 1f - 0.055f * topProgress
-                                        scaleX = s
-                                        scaleY = s
-                                        translationX = -size.width * 0.12f * topProgress
+                                        translationX = -size.width * topProgress
                                     }
+                                    scaleX = 1f
+                                    scaleY = 1f
                                 },
                             ) {
                             CollectionScreen(
@@ -2979,6 +2986,7 @@ fun PlatterRoot(
                                 target = openedArtistId?.let { it to openedArtistName },
                                 style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
                                 swipeToDismiss = true,
+                                dimBehind = false,
                                 onProgressChanged = { artistRevealState.floatValue = it },
                                 onDismissRequest = ::popArtist,
                                 modifier = Modifier.fillMaxSize().zIndex(12f),
@@ -3473,12 +3481,6 @@ fun PlatterRoot(
                                             .graphicsLayer {
                                                 scaleX = 1.18f
                                                 scaleY = 1.18f
-                                                val overlayShift = (
-                                                    effectiveSearchReveal * 0.045f +
-                                                        artistRevealState.floatValue * 0.045f -
-                                                        settingsRevealState.floatValue * 0.045f
-                                                    ).coerceIn(-0.065f, 0.065f)
-                                                translationX = -size.width * overlayShift
                                                 val darkMix = stableLiveAccentProvider().darkMix
                                                 val base = (0.42f + (0.44f - 0.42f) * darkMix) * bgIntensityState.value
                                                 val phase = resolveSwipeTransitionPhase(
@@ -3761,22 +3763,11 @@ fun PlatterRoot(
                 } else {
                     Modifier.fillMaxSize()
                 }).graphicsLayer {
-                    val settingsP = settingsRevealState.floatValue
-                    val rztP = rztRevealState.floatValue
-                    val searchP = effectiveSearchReveal
-                    val riseP = maxOf(recapRevealState.floatValue, holidayRecapRevealState.floatValue)
-                    val depthP = maxOf(settingsP, rztP, searchP, riseP)
-                    val socialP = socialRevealState.floatValue
-                    if (socialP > 0.001f) {
-                        translationX = size.width * socialP
-                        scaleX = 1f
-                        scaleY = 1f
-                    } else if (depthP > 0.001f) {
-                        val s = 1f - 0.05f * depthP
-                        scaleX = s
-                        scaleY = s
-                        translationX = size.width * (0.10f * settingsP - 0.10f * maxOf(rztP, searchP))
-                    }
+                    val leftPushP = maxOf(socialRevealState.floatValue, settingsRevealState.floatValue)
+                    val rightPushP = maxOf(effectiveSearchReveal, rztRevealState.floatValue)
+                    translationX = size.width * (leftPushP - rightPushP)
+                    scaleX = 1f
+                    scaleY = 1f
                 },
             ) {
                 if (isDesktopShell) {
@@ -3830,7 +3821,7 @@ fun PlatterRoot(
                 target = if (showSearch) Unit else null,
                 style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
                 swipeToDismiss = searchBackEnabled,
-                dimBehind = !searchCoveredBySubpage,
+                dimBehind = false,
                 onProgressChanged = { searchRevealState.floatValue = it },
                 onDismissRequest = { showSearch = false },
                 modifier = Modifier.fillMaxSize().zIndex(24f),
@@ -3929,6 +3920,7 @@ fun PlatterRoot(
                 target = if (showSettings) Unit else null,
                 style = PlatterOverlayStyle.CARD_PUSH_LEFT,
                 swipeToDismiss = true,
+                dimBehind = false,
                 onProgressChanged = { settingsRevealState.floatValue = it },
                 onDismissRequest = { showSettings = false },
                 modifier = Modifier.fillMaxSize().zIndex(28f),
@@ -4139,7 +4131,11 @@ fun PlatterRoot(
                     .align(Alignment.BottomCenter)
                     .graphicsLayer {
                         val w = rootBoundsWidthRef.value.takeIf { it > 0f } ?: size.width
-                        translationX = w * socialRevealState.floatValue
+                        val searchCovered = openedArtistId != null || openedCrate != null || activeAllAlbumsRequest != null
+                        val effSearch = if (searchCovered) 0f else searchRevealState.floatValue
+                        val leftPushP = maxOf(socialRevealState.floatValue, settingsRevealState.floatValue)
+                        val rightPushP = maxOf(effSearch, rztRevealState.floatValue)
+                        translationX = w * (leftPushP - rightPushP)
                     },
             )
         }
@@ -4312,7 +4308,7 @@ fun PlatterRoot(
             plane = 3,
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(24f),
+                .zIndex(39f),
         )
 
         PlatterWaveAndToastHost(
@@ -4353,7 +4349,7 @@ fun PlatterRoot(
         PlatterLayeredOverlayHost(
             target = if (showListeningRoom) Unit else null,
             style = PlatterOverlayStyle.PAGER_SLIDE_LEFT,
-            swipeToDismiss = false,
+            swipeToDismiss = socialCanSwipeDismiss,
             dimBehind = false,
             onProgressChanged = { socialRevealState.floatValue = it },
             onDismissRequest = {
@@ -4411,6 +4407,7 @@ fun PlatterRoot(
                         }
                         socialDrawerSettled = settled
                     },
+                    onHomeRouteChanged = { onHome -> socialCanSwipeDismiss = onHome },
                     onDismiss = triggerDismiss,
                 )
             }
@@ -4632,6 +4629,7 @@ fun PlatterRoot(
             target = activeRztTrack,
             style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
             swipeToDismiss = true,
+            dimBehind = false,
             onProgressChanged = { rztRevealState.floatValue = it },
             onDismissRequest = { activeRztTrack = null },
             modifier = Modifier.fillMaxSize().zIndex(45f),
@@ -4968,71 +4966,201 @@ fun PlatterRoot(
     }
 
     availableUpdate?.let { update ->
-        AlertDialog(
+        val updateShape = RoundedCornerShape(28.dp)
+        val noteLines = remember(update.releaseNotes) {
+            update.releaseNotes.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toList()
+        }
+        Dialog(
             onDismissRequest = { if (!isDownloadingUpdate) availableUpdate = null },
-            containerColor = colorScheme.surface,
-            title = {
-                Text(
-                    text = strings.updateAvailableMsg(update.tagName),
-                    color = colorScheme.onSurface,
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = update.releaseNotes,
-                        fontSize = 13.sp,
-                        color = colorScheme.onSurfaceVariant,
-                    )
-                    if (isDownloadingUpdate) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        LinearProgressIndicator(
-                            progress = { updateDownloadProgress },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = colorScheme.primary,
-                        )
-                        Text(
-                            text = strings.updateDownloadingPctMsg((updateDownloadProgress * 100).toInt()),
-                            fontSize = 12.sp,
-                            color = colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !isDownloadingUpdate,
-                    onClick = {
-                        scope.launch {
-                            isDownloadingUpdate = true
-                            updateDownloadProgress = 0f
-                            runUiCatching {
-                                uiActions.downloadAndApplyUpdate(update) { p ->
-                                    updateDownloadProgress = p
-                                }
-                            }.onSuccess { notice ->
-                                if (!notice.isNullOrBlank()) {
-                                    snackbarHostState.showSnackbar(notice)
-                                }
-                            }.onFailure { err ->
-                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.updateDownloadFailedMsg)
-                            }
-                            isDownloadingUpdate = false
-                            availableUpdate = null
-                        }
-                    },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 420.dp)
+                    .liquidGlassSurface(
+                        shape = updateShape,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary.copy(alpha = 0.10f),
+                        strong = true,
+                    ),
+                shape = updateShape,
+                color = modalGlassContainerColor(deckColors.isDark, moderateGlass = settings.moderateGlassEnabled).copy(alpha = 0.92f),
+                border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.18f else 0.52f)),
+                shadowElevation = 22.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Text(if (isDownloadingUpdate) strings.downloadingProgress else strings.update, color = colorScheme.primary)
-                }
-            },
-            dismissButton = {
-                if (!isDownloadingUpdate) {
-                    TextButton(onClick = { availableUpdate = null }) {
-                        Text(strings.later, color = colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(colorScheme.primary.copy(alpha = 0.20f))
+                                .border(0.8.dp, colorScheme.primary.copy(alpha = 0.38f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = strings.updateAvailableMsg(update.tagName),
+                                color = colorScheme.onSurface,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Platter ${update.tagName}",
+                                color = colorScheme.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    if (noteLines.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = if (deckColors.isDark) 0.06f else 0.42f),
+                            border = BorderStroke(0.7.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.12f else 0.45f)),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                noteLines.forEach { rawLine ->
+                                    val isHeading = rawLine.startsWith("#")
+                                    val cleanLine = rawLine.trimStart('#', '-', '*', '•', ' ')
+                                    if (cleanLine.isNotEmpty()) {
+                                        Row(
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            if (!isHeading) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 7.dp)
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colorScheme.primary.copy(alpha = 0.85f)),
+                                                )
+                                            }
+                                            Text(
+                                                text = cleanLine,
+                                                fontSize = if (isHeading) 12.5.sp else 13.sp,
+                                                lineHeight = 18.sp,
+                                                fontWeight = if (isHeading) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isHeading) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (isDownloadingUpdate) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LinearProgressIndicator(
+                                progress = { updateDownloadProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape),
+                                color = colorScheme.primary,
+                                trackColor = Color.White.copy(alpha = 0.14f),
+                            )
+                            Text(
+                                text = strings.updateDownloadingPctMsg((updateDownloadProgress * 100).toInt()),
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!isDownloadingUpdate) {
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .clip(CircleShape)
+                                    .clickable { availableUpdate = null },
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.16f)),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = strings.later,
+                                        color = colorScheme.onSurfaceVariant,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = !isDownloadingUpdate) {
+                                    scope.launch {
+                                        isDownloadingUpdate = true
+                                        updateDownloadProgress = 0f
+                                        runUiCatching {
+                                            uiActions.downloadAndApplyUpdate(update) { p ->
+                                                updateDownloadProgress = p
+                                            }
+                                        }.onSuccess { notice ->
+                                            if (!notice.isNullOrBlank()) {
+                                                snackbarHostState.showSnackbar(notice)
+                                            }
+                                        }.onFailure { err ->
+                                            snackbarHostState.showSnackbar(err.localizedMessage ?: strings.updateDownloadFailedMsg)
+                                        }
+                                        isDownloadingUpdate = false
+                                        availableUpdate = null
+                                    }
+                                },
+                            shape = CircleShape,
+                            color = colorScheme.primary.copy(alpha = if (isDownloadingUpdate) 0.45f else 0.90f),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (isDownloadingUpdate) strings.downloadingProgress else strings.update,
+                                    color = colorScheme.onPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
                     }
                 }
-            },
-        )
+            }
+        }
     }
 
     statsTrack?.let { t ->
@@ -5741,6 +5869,7 @@ private fun PlatterSocialHubHost(
     onDragTracksToQueueCancel: (() -> Unit)? = null,
     onNavigateToPlayer: () -> Unit,
     onSettledChanged: (Boolean) -> Unit = {},
+    onHomeRouteChanged: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val strings = LocalPlatterStrings.current
@@ -5843,6 +5972,7 @@ private fun PlatterSocialHubHost(
         },
         onUpdateNickname = { nick -> app.playbackController.updateRoomNickname(nick) },
         onSettledChanged = onSettledChanged,
+        onHomeRouteChanged = onHomeRouteChanged,
         onDismiss = onDismiss,
         modifier = Modifier.zIndex(30f),
     )

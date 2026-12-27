@@ -505,7 +505,7 @@ fun VinylTrackCover(
     val totalWidth = size * 1.46f
     val discDiameter = size * 0.93f
     val discLeftOffset = size * 0.525f
-    val centerLabelDiameter = discDiameter * 0.36f
+    val centerLabelDiameter = if (medalStyle != null) discDiameter * 0.36f else discDiameter * 0.448f
     val countText = remember(playCount) {
         if (playCount > 0) formatCompactPlayCount(playCount) else null
     }

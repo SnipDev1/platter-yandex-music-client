@@ -1258,8 +1258,9 @@ fun <T : Any> PlatterLayeredOverlayHost(
     val risePx = remember(density) { with(density) { 28.dp.toPx() } }
     var isDraggingBack by remember { mutableStateOf(false) }
 
-    val openSpec = if (style == PlatterOverlayStyle.PAGER_SLIDE_LEFT) PlatterMotion.PagerSnapSpring else PlatterMotion.OpenSpring
-    val closeSpec = if (style == PlatterOverlayStyle.PAGER_SLIDE_LEFT) PlatterMotion.PagerSnapSpring else PlatterMotion.CloseSpring
+    val isHorizontalSlide = style != PlatterOverlayStyle.ISLAND_RISE
+    val openSpec = if (isHorizontalSlide) PlatterMotion.PagerSnapSpring else PlatterMotion.OpenSpring
+    val closeSpec = if (isHorizontalSlide) PlatterMotion.PagerSnapSpring else PlatterMotion.CloseSpring
     LaunchedEffect(target != null) {
         if (target != null) {
             retained = target
@@ -1285,7 +1286,7 @@ fun <T : Any> PlatterLayeredOverlayHost(
         latestOnDismiss?.invoke()
     }
 
-    val swipeLeft = style == PlatterOverlayStyle.CARD_PUSH_LEFT
+    val swipeLeft = style == PlatterOverlayStyle.CARD_PUSH_LEFT || style == PlatterOverlayStyle.PAGER_SLIDE_LEFT
     val swipeModifier = if (swipeToDismiss && onDismissRequest != null) {
         Modifier.pointerInput(dismissThresholdPx, edgeGrabPx, swipeLeft) {
             val slop = viewConfiguration.touchSlop * 1.2f
@@ -1366,15 +1367,13 @@ fun <T : Any> PlatterLayeredOverlayHost(
                     val p = progress.value.coerceIn(0f, 1f)
                     val inv = 1f - p
                     when (style) {
-                        PlatterOverlayStyle.CARD_PUSH_RIGHT, PlatterOverlayStyle.CARD_PUSH_LEFT -> {
-                            // Unified lightweight fade + slide on both mobile and desktop (avoids fullscreen clip/shadow FBO jank).
-                            val dir = if (style == PlatterOverlayStyle.CARD_PUSH_LEFT) -1f else 1f
-                            translationX = dir * inv * minOf(size.width * 0.14f, 120.dp.toPx())
-                            alpha = p
+                        PlatterOverlayStyle.CARD_PUSH_RIGHT -> {
+                            translationX = size.width * inv
+                            alpha = 1f
                             clip = false
                             shadowElevation = 0f
                         }
-                        PlatterOverlayStyle.PAGER_SLIDE_LEFT -> {
+                        PlatterOverlayStyle.CARD_PUSH_LEFT, PlatterOverlayStyle.PAGER_SLIDE_LEFT -> {
                             translationX = -size.width * inv
                             alpha = 1f
                             clip = false

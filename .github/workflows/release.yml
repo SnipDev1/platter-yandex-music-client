@@ -217,10 +217,32 @@ jobs:
     needs: [meta, build-android, build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate commit changelog
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "${TAG}" | head -n 1 || true)"
+          if [ -n "${PREV_TAG}" ]; then
+            echo "### Changes since ${PREV_TAG}" > release_body.md
+            echo "" >> release_body.md
+            git log "${PREV_TAG}..${TAG}" --no-merges --pretty=format:"- %s" >> release_body.md
+            echo "" >> release_body.md
+            echo "" >> release_body.md
+            echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${TAG}" >> release_body.md
+          else
+            git log "${TAG}" -n 15 --no-merges --pretty=format:"- %s" > release_body.md
+          fi
+          cat release_body.md
 
       - name: List release assets
         run: ls -lh release-assets/
@@ -231,7 +253,8 @@ jobs:
           tag_name: ${{ needs.meta.outputs.tag }}
           name: Platter ${{ needs.meta.outputs.tag }}
           files: release-assets/*
-          generate_release_notes: true
+          body_path: release_body.md
+          generate_release_notes: false
 
   publish-dnf-repo:
     name: Publish DNF/RPM Repo Metadata

@@ -32,18 +32,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -428,14 +432,26 @@ fun PlayerScreen(
     val latestIsMenuFlipping by rememberUpdatedState(isMenuFlipping)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
 
+    val gestureDensity = LocalDensity.current
+    val topGestureGuardPx = maxOf(
+        WindowInsets.statusBars.getTop(gestureDensity).toFloat(),
+        WindowInsets.systemGestures.getTop(gestureDensity).toFloat(),
+    ) + with(gestureDensity) { 10.dp.toPx() }
+    val bottomGestureGuardPx = maxOf(
+        WindowInsets.navigationBars.getBottom(gestureDensity).toFloat() + with(gestureDensity) { 48.dp.toPx() },
+        WindowInsets.systemGestures.getBottom(gestureDensity).toFloat() + with(gestureDensity) { 24.dp.toPx() },
+    )
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(topGestureGuardPx, bottomGestureGuardPx) {
                 val triggerPx = 52.dp.toPx()
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
+                    if (shouldIgnorePlayerEdgeSwipe(down.position.y, size.height.toFloat(), topGestureGuardPx, bottomGestureGuardPx)) {
+                        return@awaitEachGesture
+                    }
                     var lockedDir = 0 // 1 = downward queue/dismiss menu, -1 = upward track menu
                     val velocityTracker = VelocityTracker().apply {
                         addPosition(down.uptimeMillis, down.position)
@@ -1186,6 +1202,13 @@ fun PlayerScreen(
         )
     }
 }
+
+internal fun shouldIgnorePlayerEdgeSwipe(
+    startY: Float,
+    heightPx: Float,
+    topGuardPx: Float,
+    bottomGuardPx: Float,
+): Boolean = heightPx > 0f && (startY <= topGuardPx || startY >= heightPx - bottomGuardPx)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

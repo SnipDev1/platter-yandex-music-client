@@ -1329,10 +1329,11 @@ private fun VinylDiscVisual(
 
         // Authentic vinyl "apple" center label (~35% radius)
         val platformContext = LocalPlatformContext.current
-        val labelDiameterFrac = DISC_LABEL_RADIUS_FRAC * 2f
+        val activeLabelFrac = if (medalStyle != null) DISC_LABEL_RADIUS_FRAC else DISC_RING_OUTER_FRAC
+        val labelDiameterFrac = activeLabelFrac * 2f
         val labelDiameterDp = with(density) { (platterRadius * labelDiameterFrac).toDp() }
-        val labelOffsetX = with(density) { (platterCenter.x - platterRadius * DISC_LABEL_RADIUS_FRAC).toDp() }
-        val labelOffsetY = with(density) { (platterCenter.y - platterRadius * DISC_LABEL_RADIUS_FRAC).toDp() }
+        val labelOffsetX = with(density) { (platterCenter.x - platterRadius * activeLabelFrac).toDp() }
+        val labelOffsetY = with(density) { (platterCenter.y - platterRadius * activeLabelFrac).toDp() }
         val fallbackCoverUrl = remember(coverUrl) {
             if (!coverUrl.isNullOrBlank() && coverUrl.startsWith("http", ignoreCase = true)) {
                 COVER_SIZE_SUFFIX_REGEX
@@ -1397,7 +1398,7 @@ private fun VinylDiscVisual(
         // Pressed label inner edge border
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (platterRadius <= 1f) return@Canvas
-            val labelR = platterRadius * DISC_LABEL_RADIUS_FRAC
+            val labelR = platterRadius * activeLabelFrac
             drawCircle(
                 color = Color.Black.copy(alpha = 0.55f),
                 radius = labelR,

@@ -270,6 +270,7 @@ fun SocialHubSheet(
     onUpdateParticipantPermissions: (targetDeviceId: String, overrides: ParticipantPermissionOverrides) -> Unit,
     onUpdateNickname: (nickname: String) -> Unit,
     onSettledChanged: (Boolean) -> Unit = {},
+    onHomeRouteChanged: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -362,6 +363,7 @@ fun SocialHubSheet(
     }
 
     LaunchedEffect(currentRoute) {
+        onHomeRouteChanged(currentRoute == SocialDrawerRoute.Home)
         if (currentRoute != SocialDrawerRoute.Home) {
             dragOffsetX = 0f
             isDragging = false
@@ -416,42 +418,6 @@ fun SocialHubSheet(
                 .fillMaxSize()
                 .widthIn(max = 860.dp)
                 .onSizeChanged { if (it.width > 0) panelWidthPx = it.width.toFloat() }
-                .then(
-                    if (currentRoute == SocialDrawerRoute.Home) {
-                        Modifier.pointerInput(Unit) {
-                            val velocityTracker = VelocityTracker()
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    isDragging = true
-                                    velocityTracker.resetTracking()
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    dragOffsetX = (dragOffsetX + dragAmount).coerceAtMost(0f)
-                                },
-                                onDragEnd = {
-                                    isDragging = false
-                                    val vx = velocityTracker.calculateVelocity().x
-                                    if (dragOffsetX < -panelWidthPx * 0.28f || vx < -650f) {
-                                        closeDrawer()
-                                    } else {
-                                        dragOffsetX = 0f
-                                    }
-                                },
-                                onDragCancel = {
-                                    isDragging = false
-                                    dragOffsetX = 0f
-                                },
-                            )
-                        }
-                    } else {
-                        Modifier
-                    },
-                )
-                .graphicsLayer {
-                    translationX = translationXProvider()
-                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

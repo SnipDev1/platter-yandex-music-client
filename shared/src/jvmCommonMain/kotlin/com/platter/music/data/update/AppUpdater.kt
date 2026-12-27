@@ -42,6 +42,21 @@ data class GitHubAssetDto(
     @SerialName("browser_download_url") val browserDownloadUrl: String = "",
 )
 
+@Serializable
+private data class GitHubCompareDto(
+    val commits: List<GitHubCompareCommitDto> = emptyList(),
+)
+
+@Serializable
+private data class GitHubCompareCommitDto(
+    val commit: GitHubCommitInnerDto = GitHubCommitInnerDto(),
+)
+
+@Serializable
+private data class GitHubCommitInnerDto(
+    val message: String = "",
+)
+
 @Immutable
 data class ReleaseUpdate(
     val tagName: String,
@@ -59,6 +74,9 @@ data class ReleaseUpdate(
 object AppUpdater {
     private const val LATEST_RELEASE_URL =
         "https://api.github.com/repos/SnipDev1/platter-yandex-music-client/releases/latest"
+    private const val COMPARE_API_BASE_URL =
+        "https://api.github.com/repos/SnipDev1/platter-yandex-music-client/compare"
+    private val COMPARE_RANGE_REGEX = Regex("""compare/([A-Za-z0-9._-]+)\.\.\.([A-Za-z0-9._-]+)""")
     const val RELEASES_PAGE_URL =
         "https://github.com/SnipDev1/platter-yandex-music-client/releases/latest"
 
@@ -118,6 +136,48 @@ object AppUpdater {
         return cleaned.split(".").mapNotNull { it.trim().toIntOrNull() }
     }
 
+    internal fun extractMeaningfulReleaseNotes(rawBody: String): String =
+        rawBody.lineSequence()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotEmpty() &&
+                    !line.startsWith("**Full Changelog**:", ignoreCase = true) &&
+                    !line.startsWith("Full Changelog:", ignoreCase = true)
+            }
+            .joinToString("\n")
+            .trim()
+
+    internal fun extractCompareRange(rawBody: String): Pair<String, String>? {
+        val m = COMPARE_RANGE_REGEX.find(rawBody) ?: return null
+        return m.groupValues[1] to m.groupValues[2]
+    }
+
+    internal fun formatCommitBulletsFromCompareJson(compareJson: String): String {
+        val dto = runCatching { json.decodeFromString<GitHubCompareDto>(compareJson) }.getOrNull() ?: return ""
+        return dto.commits
+            .mapNotNull { entry ->
+                entry.commit.message.lineSequence().firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            }
+            .reversed()
+            .joinToString("\n") { "• $it" }
+    }
+
+    private suspend fun fetchCompareChangelog(rawBody: String, userAgent: String): String {
+        val (base, head) = extractCompareRange(rawBody) ?: return ""
+        val req = Request.Builder()
+            .url("$COMPARE_API_BASE_URL/$base...$head")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", userAgent)
+            .get()
+            .build()
+        return runCatching {
+            httpClient.newCall(req).awaitResponse().use { resp ->
+                if (!resp.isSuccessful) return@use ""
+                formatCommitBulletsFromCompareJson(resp.body?.string().orEmpty())
+            }
+        }.getOrDefault("")
+    }
+
     suspend fun checkLatestRelease(
         currentVersion: String,
         userAgent: String = "Platter/$currentVersion",
@@ -144,10 +204,15 @@ object AppUpdater {
                 return@withContext null
             }
 
+            val cleanedNotes = extractMeaningfulReleaseNotes(dto.body)
+            val resolvedNotes = cleanedNotes.ifBlank {
+                fetchCompareChangelog(dto.body, userAgent).ifBlank { dto.body.trim() }
+            }
+
             ReleaseUpdate(
                 tagName = dto.tagName,
                 versionName = dto.tagName.removePrefix("v").removePrefix("V"),
-                releaseNotes = dto.body,
+                releaseNotes = resolvedNotes,
                 downloadUrl = asset?.browserDownloadUrl ?: "",
                 sizeBytes = asset?.size ?: 0L,
                 assetName = asset?.name ?: "",

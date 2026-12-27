@@ -124,7 +124,7 @@ class DesktopShadersTest {
                         } else if (mode > 2.5f) {
                             assertTrue("Crystal sapphire ring pixel should be translucent ($ringA) for mode $mode", ringA in 35..238)
                         } else {
-                            assertTrue("Glass rim pixel should be translucent ($ringA) for plain mode", ringA in 20..245)
+                            assertEquals("Bare disc keeps 0.375 clear for cover matching ringed discs", 0, ringA)
                         }
                         ringPixels[mode] = ringPx
                     }

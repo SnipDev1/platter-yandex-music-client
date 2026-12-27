@@ -1,11 +1,13 @@
 package com.platter.music.ui
 
+import com.platter.music.data.update.AppUpdater
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.distinctAlbumsById
 import com.platter.music.ui.player.extractAlbumArtistDisplay
 import com.platter.music.ui.player.resolveCrateHeaderPrefix
+import com.platter.music.ui.player.shouldIgnorePlayerEdgeSwipe
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -149,5 +151,21 @@ class PlatterNavigationStateTest {
         assertTrue(shouldStartTabScroll(currentPage = 0, currentPageOffsetFraction = 0.35f, isScrollActive = true, activeTargetPage = 1, requestedPage = 0))
         assertTrue(shouldStartTabScroll(currentPage = 1, currentPageOffsetFraction = -0.25f, isScrollActive = false, activeTargetPage = null, requestedPage = 1))
         assertFalse(shouldStartTabScroll(currentPage = 1, currentPageOffsetFraction = 0f, isScrollActive = false, activeTargetPage = null, requestedPage = 1))
+    }
+
+    @Test
+    fun shouldIgnorePlayerEdgeSwipe_guardsTopAndBottomSystemGestureZones() {
+        assertTrue(shouldIgnorePlayerEdgeSwipe(startY = 20f, heightPx = 2400f, topGuardPx = 90f, bottomGuardPx = 150f))
+        assertTrue(shouldIgnorePlayerEdgeSwipe(startY = 2320f, heightPx = 2400f, topGuardPx = 90f, bottomGuardPx = 150f))
+        assertFalse(shouldIgnorePlayerEdgeSwipe(startY = 1200f, heightPx = 2400f, topGuardPx = 90f, bottomGuardPx = 150f))
+    }
+
+    @Test
+    fun appUpdater_extractsCommitNotesFromAutoCompareBody() {
+        val autoBody = "**Full Changelog**: https://github.com/SnipDev1/platter-yandex-music-client/compare/v1.24.20...v1.24.21"
+        assertEquals("", AppUpdater.extractMeaningfulReleaseNotes(autoBody))
+        assertEquals("v1.24.20" to "v1.24.21", AppUpdater.extractCompareRange(autoBody))
+        val compareJson = """{"commits":[{"commit":{"message":"fix: first\ndetails"}},{"commit":{"message":"feat: second"}}]}"""
+        assertEquals("• feat: second\n• fix: first", AppUpdater.formatCommitBulletsFromCompareJson(compareJson))
     }
 }

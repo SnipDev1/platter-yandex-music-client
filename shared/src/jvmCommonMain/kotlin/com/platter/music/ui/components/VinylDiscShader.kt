@@ -198,8 +198,8 @@ internal fun DrawScope.drawFallbackVinylDisc(
         brush = if (isDark) {
             Brush.radialGradient(
                 0.00f to Color.Transparent,
-                0.35f to Color.Transparent,
-                0.36f to envColor.copy(alpha = 0.14f),
+                0.39f to Color.Transparent,
+                0.41f to envColor.copy(alpha = 0.14f),
                 0.88f to envSecondaryColor.copy(alpha = 0.08f),
                 0.97f to Color.Black.copy(alpha = 0.16f),
                 1.00f to Color.Transparent,
@@ -209,8 +209,8 @@ internal fun DrawScope.drawFallbackVinylDisc(
         } else {
             Brush.radialGradient(
                 0.00f to Color.Transparent,
-                0.35f to Color.Transparent,
-                0.36f to Color(0xFF040507).copy(alpha = 0.80f),
+                0.39f to Color.Transparent,
+                0.41f to Color(0xFF040507).copy(alpha = 0.80f),
                 0.86f to Color(0xFF040507).copy(alpha = 0.84f),
                 0.97f to Color.Black.copy(alpha = 0.88f),
                 1.00f to Color.Transparent,
@@ -364,7 +364,7 @@ half4 main(float2 fragCoord) {
     float r = sqrt(r2);
 
     float hasRing = step(0.5, uRingMode);
-    float grooveStart = mix(0.348, 0.408, hasRing);
+    float grooveStart = 0.408;
 
     float c = cos(uAngleRad);
     float s = sin(uAngleRad);
@@ -373,7 +373,7 @@ half4 main(float2 fragCoord) {
     float grooveU = (r >= grooveStart && r <= 1.0)
         ? mix(0.352, 0.96, clamp((r - grooveStart) / (1.0 - grooveStart), 0.0, 1.0))
         : r;
-    float2 uv = (mix(pRot, safePRot * grooveU, hasRing) * 0.5 + 0.5) * uTexSize;
+    float2 uv = (safePRot * grooveU * 0.5 + 0.5) * uTexSize;
 
     half4 vAlb = uVinylAlbedo.eval(uv);
     float vAlpha = float(vAlb.a);
@@ -462,7 +462,7 @@ half4 main(float2 fragCoord) {
         + lightSum * mix(0.84, 0.92, uIsDark);
     vinylCol *= (1.0 - darkEdge * mix(0.64, 0.32, uIsDark));
 
-    float bodyMask = smoothstep(0.335, 0.350, r);
+    float bodyMask = smoothstep(0.395, 0.410, r);
     float darkVinylAlpha = clamp(
         (0.14 + vAlpha * 0.42 + rimFresnel * 0.30 + (rimKey + rimEnv1 + rimEnv2) * 0.16 + labelEdge * 0.20 + (spec1 + spec2 + spec3 + anisoKey * 0.32) * 0.45) * bodyMask,
         0.0,
@@ -630,7 +630,7 @@ half4 main(float2 fragCoord) {
     }
 
     float hasRing = step(0.5, uRingMode);
-    float grooveStart = mix(0.348, 0.408, hasRing);
+    float grooveStart = 0.408;
 
     float c = cos(uAngleRad);
     float s = sin(uAngleRad);
@@ -639,7 +639,7 @@ half4 main(float2 fragCoord) {
     float grooveU = (r >= grooveStart && r <= 1.0)
         ? mix(0.352, 0.96, clamp((r - grooveStart) / (1.0 - grooveStart), 0.0, 1.0))
         : r;
-    float2 uv = (mix(pRot, safePRot * grooveU, hasRing) * 0.5 + 0.5) * uTexSize;
+    float2 uv = (safePRot * grooveU * 0.5 + 0.5) * uTexSize;
 
     half4 vAlb = uVinylAlbedo.eval(uv);
     float vAlpha = float(vAlb.a);
@@ -856,7 +856,7 @@ half4 main(float2 fragCoord) {
     }
 
     float edgeAa = 1.0 - smoothstep(0.992, 1.000, r);
-    float bodyMask = smoothstep(0.335, 0.350, r);
+    float bodyMask = smoothstep(0.395, 0.410, r);
     float discAlpha = clamp(max(bodyMask, rAlpha) * edgeAa, 0.0, 1.0);
     return half4(outCol * discAlpha, discAlpha);
 }
