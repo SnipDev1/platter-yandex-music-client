@@ -241,7 +241,6 @@ import com.platter.music.ui.components.LivingLightAuroraBackground
 import com.platter.music.ui.components.PlatterLayeredOverlayHost
 import com.platter.music.ui.components.PlatterMotion
 import com.platter.music.ui.components.PlatterOverlayStyle
-import com.platter.music.ui.components.computeCardStackTransform
 import com.platter.music.ui.components.TrackCommentsSheet
 import com.platter.music.ui.components.TrackLyricsModal
 import com.platter.music.ui.components.rememberIncomingReactionState
@@ -425,15 +424,6 @@ fun PlatterRoot(
     val rztRevealState = remember { mutableFloatStateOf(0f) }
     val recapRevealState = remember { mutableFloatStateOf(0f) }
     val holidayRecapRevealState = remember { mutableFloatStateOf(0f) }
-    var pagerDragSourcePage by remember { mutableIntStateOf(pagerState.currentPage) }
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.isScrollInProgress to pagerState.currentPageOffsetFraction }
-            .collect { (scrolling, offset) ->
-                if (!scrolling && kotlin.math.abs(offset) < 0.001f) {
-                    pagerDragSourcePage = pagerState.currentPage
-                }
-            }
-    }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var draggedEnqueueRootPos by remember { mutableStateOf(Offset.Zero) }
     val miniPlayerBoundsRef = remember { RootValueRef<Rect?>(null) }
@@ -2419,53 +2409,15 @@ fun PlatterRoot(
                         PlatterTab.PLAYER.ordinal -> pagerState.currentPage == page ||
                             pagerState.isScrollInProgress ||
                             kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.001f
-                        else -> pagerState.currentPage == page ||
-                            pagerState.isScrollInProgress ||
-                            kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.001f
+                        else -> pagerState.currentPage == page && !pagerState.isScrollInProgress
                     }
-                    val isIncomingPage = page != pagerDragSourcePage
                     CompositionLocalProvider(
                         LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .zIndex(if (isIncomingPage) 2f else 1f)
-                                .graphicsLayer {
-                                    val t = computeCardStackTransform(
-                                        page = page,
-                                        sourcePage = pagerDragSourcePage,
-                                        scrollPos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f),
-                                        viewportSpanPx = (if (isLandscape) size.height else size.width).coerceAtLeast(1f),
-                                    )
-                                    if (isLandscape) {
-                                        translationY = t.translationPx
-                                    } else {
-                                        translationX = t.translationPx
-                                    }
-                                    scaleX = t.scale
-                                    scaleY = t.scale
-                                    if (t.cornerRadiusDp > 0.5f) {
-                                        shape = RoundedCornerShape(t.cornerRadiusDp.roundToInt().coerceIn(0, 28).dp)
-                                        clip = true
-                                        shadowElevation = t.shadowElevationDp.dp.toPx()
-                                    } else {
-                                        clip = false
-                                        shadowElevation = 0f
-                                    }
-                                }
-                                .drawWithContent {
-                                    drawContent()
-                                    val t = computeCardStackTransform(
-                                        page = page,
-                                        sourcePage = pagerDragSourcePage,
-                                        scrollPos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f),
-                                        viewportSpanPx = (if (isLandscape) size.height else size.width).coerceAtLeast(1f),
-                                    )
-                                    if (t.scrimAlpha > 0.002f) {
-                                        drawRect(Color.Black.copy(alpha = t.scrimAlpha))
-                                    }
-                                },
+                                .clipToBounds(),
                         ) {
                             when (PlatterTab.entries[page]) {
                             PlatterTab.PLAYER -> {
@@ -3526,13 +3478,12 @@ fun PlatterRoot(
                                             .graphicsLayer {
                                                 scaleX = 1.18f
                                                 scaleY = 1.18f
-                                                val pagerFrac = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
                                                 val overlayShift = (
                                                     searchRevealState.floatValue * 0.045f +
                                                         artistRevealState.floatValue * 0.045f +
                                                         settingsRevealState.floatValue * 0.045f
                                                     ).coerceAtMost(0.065f)
-                                                translationX = size.width * (0.03f - pagerFrac * 0.055f - overlayShift)
+                                                translationX = -size.width * overlayShift
                                                 val darkMix = stableLiveAccentProvider().darkMix
                                                 val base = (0.42f + (0.44f - 0.42f) * darkMix) * bgIntensityState.value
                                                 val phase = resolveSwipeTransitionPhase(

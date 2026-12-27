@@ -32,7 +32,6 @@ import com.platter.music.ui.resolveSwipeTransitionPhase
 import com.platter.music.ui.player.TonearmGeometry
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
-import com.platter.music.ui.components.computeCardStackTransform
 import com.platter.music.ui.player.buildQueueStripItems
 import com.platter.music.ui.player.computeCenteredQueueStripScrollTarget
 import com.platter.music.ui.player.computeEdgeAutoScrollSpeedPx
@@ -701,34 +700,6 @@ class QueueModesTest {
             anchorCenterOffsetPx = 50,
         )
         assertEquals(1420, jacketIdx * 156 + jacketOff)
-    }
-
-    @Test
-    fun `computeCardStackTransform layers incoming card over receding source in both directions`() {
-        // Player (0) -> Collection (1) at midpoint 0.5
-        val incomingCol = computeCardStackTransform(page = 1, sourcePage = 0, scrollPos = 0.5f, viewportSpanPx = 1000f)
-        val outgoingPla = computeCardStackTransform(page = 0, sourcePage = 0, scrollPos = 0.5f, viewportSpanPx = 1000f)
-        assertTrue("Collection should sit above Player", incomingCol.zIndex > outgoingPla.zIndex)
-        assertEquals(0f, incomingCol.translationPx, 1e-3f)
-        assertEquals(1f, incomingCol.scale, 1e-3f)
-        assertTrue(incomingCol.cornerRadiusDp > 10f)
-        assertEquals(440f, outgoingPla.translationPx, 1e-3f) // cancels 88% of -500px
-        assertEquals(0.97f, outgoingPla.scale, 1e-3f)
-        assertEquals(0.175f, outgoingPla.scrimAlpha, 1e-3f)
-
-        // Collection (1) -> Player (0) at scrollPos = 0.5 (progress = 0.5)
-        val incomingPla = computeCardStackTransform(page = 0, sourcePage = 1, scrollPos = 0.5f, viewportSpanPx = 1000f)
-        val outgoingCol = computeCardStackTransform(page = 1, sourcePage = 1, scrollPos = 0.5f, viewportSpanPx = 1000f)
-        assertTrue("Player should sit above Collection", incomingPla.zIndex > outgoingCol.zIndex)
-        assertEquals(0f, incomingPla.translationPx, 1e-3f)
-        assertEquals(-440f, outgoingCol.translationPx, 1e-3f) // cancels 88% of +500px
-
-        // Settled state clears clips, shadows, scrims, and translations
-        val settled = computeCardStackTransform(page = 1, sourcePage = 0, scrollPos = 1f, viewportSpanPx = 1000f)
-        assertEquals(0f, settled.translationPx, 1e-3f)
-        assertEquals(1f, settled.scale, 1e-3f)
-        assertEquals(0f, settled.scrimAlpha, 1e-3f)
-        assertEquals(0f, settled.cornerRadiusDp, 1e-3f)
     }
 
     @Test

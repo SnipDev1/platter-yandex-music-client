@@ -1208,63 +1208,6 @@ object PlatterMotion {
     ) + fadeOut(tween(150))
 }
 
-data class CardStackTransform(
-    val zIndex: Float,
-    val translationPx: Float,
-    val scale: Float,
-    val scrimAlpha: Float,
-    val cornerRadiusDp: Float,
-    val shadowElevationDp: Float,
-)
-
-/**
- * Computes direction-aware card-stack layering for Player <-> Collection transitions:
- * incoming card slides over the stationary receding card with rounded edges & subtle depth.
- */
-fun computeCardStackTransform(
-    page: Int,
-    sourcePage: Int,
-    scrollPos: Float,
-    viewportSpanPx: Float,
-): CardStackTransform {
-    val clampedPos = scrollPos.coerceIn(0f, 1f)
-    val safeSource = sourcePage.coerceIn(0, 1)
-    val incomingPage = 1 - safeSource
-    val progress = if (safeSource == 0) clampedPos else (1f - clampedPos)
-    val inTransition = progress > 0.001f && progress < 0.999f
-    if (!inTransition) {
-        return CardStackTransform(
-            zIndex = if (page == incomingPage && progress >= 0.999f) 2f else 1f,
-            translationPx = 0f,
-            scale = 1f,
-            scrimAlpha = 0f,
-            cornerRadiusDp = 0f,
-            shadowElevationDp = 0f,
-        )
-    }
-    return if (page == incomingPage) {
-        CardStackTransform(
-            zIndex = 2f,
-            translationPx = 0f,
-            scale = 1f,
-            scrimAlpha = 0f,
-            cornerRadiusDp = (1f - progress) * 28f,
-            shadowElevationDp = 22f * (1f - progress * 0.35f),
-        )
-    } else {
-        // Cancel 88% of pager's natural translation so the bottom card glides subtly at 12% parallax.
-        val sign = if (safeSource == 0) 1f else -1f
-        CardStackTransform(
-            zIndex = 1f,
-            translationPx = sign * progress * viewportSpanPx * 0.88f,
-            scale = 1f - 0.06f * progress,
-            scrimAlpha = 0.35f * progress,
-            cornerRadiusDp = progress * 20f,
-            shadowElevationDp = 0f,
-        )
-    }
-}
-
 enum class PlatterOverlayStyle {
     /** Horizontal card push from right with swipe-right dismiss & rounded leading edge. */
     CARD_PUSH_RIGHT,
