@@ -97,6 +97,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +106,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -191,6 +193,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -2555,7 +2558,7 @@ private fun TopQueueBar(
     val density = LocalDensity.current
     val barHeight = if (compact) 38.dp else 44.dp
     val defaultStripHeightPx = with(density) {
-        if (compact) 52.dp.roundToPx() else 66.dp.roundToPx()
+        if (compact) 60.dp.roundToPx() else 78.dp.roundToPx()
     }
     var measuredStripHeightPx by remember { mutableIntStateOf(0) }
     val reservedStripHeightDp = with(density) {
@@ -2729,6 +2732,14 @@ private fun TopQueueBar(
 
         if (upcoming.isNotEmpty()) {
             Spacer(modifier = Modifier.height(if (compact) 4.dp else 7.dp))
+            val stripSpacingDp = if (compact) 8.dp else 10.dp
+            val stripPadDp = if (edgeToEdgeStrip) 10.dp else 4.dp
+            val stripVerticalPadDp = if (compact) 4.dp else 6.dp
+            val coverSizeDp = if (compact) 52.dp else 66.dp
+            val cardWidthPx = with(density) { (coverSizeDp * 1.46f).roundToPx() }
+            val stripSpacingPx = with(density) { stripSpacingDp.roundToPx() }
+            val stripPadPx = with(density) { stripPadDp.roundToPx() }
+            val stripVerticalPadPx = with(density) { stripVerticalPadDp.toPx() }
             val safeAnchor = upcomingAnchorIndex.coerceIn(0, upcoming.lastIndex)
             val rowState = rememberLazyListState(initialFirstVisibleItemIndex = safeAnchor)
             val isRowScrolling by remember { derivedStateOf { rowState.isScrollInProgress } }
@@ -2742,12 +2753,46 @@ private fun TopQueueBar(
             var dragPointerX by remember { mutableFloatStateOf(0f) }
             var draggedItemWidthPx by remember { mutableIntStateOf(0) }
             var draggedOverlayPair by remember { mutableStateOf<Pair<Int, Track>?>(null) }
+            var didInitialCenter by remember { mutableStateOf(false) }
+            var stripInteractionTick by remember { mutableIntStateOf(0) }
             val latestUpcoming by rememberUpdatedState(upcoming)
+            val latestSafeAnchor by rememberUpdatedState(safeAnchor)
             val latestCurrentIndex by rememberUpdatedState(currentIndex)
             val latestTotalCount by rememberUpdatedState(totalCount)
             val latestQueueEditLocked by rememberUpdatedState(queueEditLocked)
             val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
             val latestOnMoveQueueTrack by rememberUpdatedState(onMoveQueueTrack)
+            val viewportWidthPx by remember { derivedStateOf { rowState.layoutInfo.viewportSize.width } }
+
+            suspend fun centerOnCurrentAnchor(animate: Boolean) {
+                if (draggedKey != null || previewUpcoming.isEmpty()) return
+                val layoutInfo = rowState.layoutInfo
+                val vpW = layoutInfo.viewportSize.width
+                if (vpW <= 0) return
+                val itemW = layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: cardWidthPx
+                val targetVis = previewUpcoming.indexOfFirst { it.first == latestCurrentIndex }
+                    .takeIf { it >= 0 }
+                    ?: latestSafeAnchor.coerceIn(0, previewUpcoming.lastIndex)
+                val (targetIdx, targetOffset) = computeCenteredQueueStripScrollTarget(
+                    targetIndex = targetVis,
+                    itemCount = previewUpcoming.size,
+                    viewportWidthPx = vpW,
+                    beforeContentPaddingPx = layoutInfo.beforeContentPadding.takeIf { it > 0 } ?: stripPadPx,
+                    afterContentPaddingPx = layoutInfo.afterContentPadding.takeIf { it > 0 } ?: stripPadPx,
+                    itemWidthPx = itemW,
+                    itemSpacingPx = stripSpacingPx,
+                )
+                val stride = (itemW + stripSpacingPx).coerceAtLeast(1)
+                val curPx = rowState.firstVisibleItemIndex * stride + rowState.firstVisibleItemScrollOffset
+                val dstPx = targetIdx * stride + targetOffset
+                if (kotlin.math.abs(curPx - dstPx) <= 2) return
+                val delta = kotlin.math.abs(rowState.firstVisibleItemIndex - targetIdx)
+                if (animate && delta <= 10) {
+                    rowState.animateScrollToItem(targetIdx, targetOffset)
+                } else {
+                    rowState.scrollToItem(targetIdx, targetOffset)
+                }
+            }
 
             LaunchedEffect(upcoming) {
                 if (draggedKey == null) {
@@ -2755,16 +2800,28 @@ private fun TopQueueBar(
                 }
             }
 
-            LaunchedEffect(currentIndex, crateId, isReverseOrderEnabled, isShuffleEnabled, safeAnchor) {
-                if (draggedKey == null && previewUpcoming.isNotEmpty()) {
-                    val target = safeAnchor.coerceIn(0, previewUpcoming.lastIndex)
-                    val delta = kotlin.math.abs(rowState.firstVisibleItemIndex - target)
-                    if (delta in 1..6) {
-                        rowState.animateScrollToItem(target)
-                    } else if (delta > 6 || (target == rowState.firstVisibleItemIndex && rowState.firstVisibleItemScrollOffset > 0)) {
-                        rowState.scrollToItem(target)
-                    }
+            LaunchedEffect(viewportWidthPx) {
+                if (!didInitialCenter && viewportWidthPx > 0 && previewUpcoming.isNotEmpty()) {
+                    centerOnCurrentAnchor(animate = false)
+                    didInitialCenter = true
                 }
+            }
+
+            LaunchedEffect(currentIndex, crateId, isReverseOrderEnabled, isShuffleEnabled, safeAnchor) {
+                if (didInitialCenter && draggedKey == null && previewUpcoming.isNotEmpty()) {
+                    centerOnCurrentAnchor(animate = true)
+                }
+            }
+
+            LaunchedEffect(draggedKey, currentIndex, crateId, isReverseOrderEnabled, isShuffleEnabled, stripInteractionTick) {
+                if (draggedKey != null) return@LaunchedEffect
+                snapshotFlow { rowState.isScrollInProgress }
+                    .collectLatest { scrolling ->
+                        if (!scrolling && draggedKey == null && previewUpcoming.isNotEmpty()) {
+                            delay(10_000L)
+                            centerOnCurrentAnchor(animate = true)
+                        }
+                    }
             }
 
             fun upcomingKey(pair: Pair<Int, Track>): String = "${pair.first}_${pair.second.id}"
@@ -2849,6 +2906,7 @@ private fun TopQueueBar(
                     val slopPx = viewConfiguration.touchSlop * 1.45f
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        stripInteractionTick++
                         if (latestQueueEditLocked || previewUpcoming.size <= 1 || draggedKey != null) {
                             return@awaitEachGesture
                         }
@@ -2928,20 +2986,26 @@ private fun TopQueueBar(
                     }
                 }
 
+            val currentVisIdx = remember(previewUpcoming, currentIndex) {
+                previewUpcoming.indexOfFirst { it.first == currentIndex }
+            }
+
             Box(modifier = stripModifier) {
                 LazyRow(
                     state = rowState,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
-                    contentPadding = PaddingValues(horizontal = if (edgeToEdgeStrip) 10.dp else 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(stripSpacingDp),
+                    contentPadding = PaddingValues(horizontal = stripPadDp, vertical = stripVerticalPadDp),
                     userScrollEnabled = draggedKey == null,
                 ) {
-                    items(
+                    itemsIndexed(
                         items = previewUpcoming,
-                        key = { pair -> upcomingKey(pair) },
-                        contentType = { "upcomingThumb" },
-                    ) { (idx, nextTrack) ->
+                        key = { _, pair -> upcomingKey(pair) },
+                        contentType = { _, _ -> "upcomingThumb" },
+                    ) { visIdx, (idx, nextTrack) ->
                         val isItemDragging = draggedKey == upcomingKey(idx to nextTrack)
+                        val isCurrentPlaying = idx == currentIndex
+                        val isPreviousItem = if (currentVisIdx >= 0) visIdx < currentVisIdx else idx < currentIndex
                         Box(
                             modifier = Modifier
                                 .then(
@@ -2949,7 +3013,7 @@ private fun TopQueueBar(
                                         Modifier.alpha(0f)
                                     } else {
                                         Modifier
-                                            .alpha(if (idx < currentIndex) 0.72f else 1f)
+                                            .alpha(if (isPreviousItem) 0.42f else 1f)
                                             .animateItem(
                                                 fadeInSpec = tween(220),
                                                 fadeOutSpec = tween(180),
@@ -2969,6 +3033,7 @@ private fun TopQueueBar(
                                 playStatsPeriod = playStatsPeriod,
                                 allTimePlays = trackPlays,
                                 audioEnergyProvider = audioEnergyProvider,
+                                isCurrentPlaying = isCurrentPlaying,
                                 isDragging = false,
                                 marqueeActive = animationsActive && draggedKey == null && !isRowScrolling,
                                 animateFire = animationsActive && !isRowScrolling,
@@ -2991,6 +3056,7 @@ private fun TopQueueBar(
                             .zIndex(20f)
                             .graphicsLayer {
                                 translationX = computeOverlayLeftPx()
+                                translationY = stripVerticalPadPx
                                 scaleX = 1.07f
                                 scaleY = 1.07f
                             },
@@ -3003,6 +3069,7 @@ private fun TopQueueBar(
                             playStatsPeriod = playStatsPeriod,
                             allTimePlays = listeningStats.countFor(overlayTrack.id, playStatsPeriod, 0),
                             audioEnergyProvider = audioEnergyProvider,
+                            isCurrentPlaying = activeOverlay.first == currentIndex,
                             isDragging = true,
                             marqueeActive = false,
                             animateFire = true,
@@ -3033,6 +3100,7 @@ private fun TopQueueUpcomingCard(
     playStatsPeriod: PlayStatsPeriod,
     allTimePlays: Int,
     audioEnergyProvider: () -> Float,
+    isCurrentPlaying: Boolean = false,
     isDragging: Boolean,
     marqueeActive: Boolean,
     animateFire: Boolean,
@@ -3043,21 +3111,51 @@ private fun TopQueueUpcomingCard(
     val colorScheme = MaterialTheme.colorScheme
     val popularTrackIds = LocalPopularTrackIds.current
     val coverSize = if (compact) 52.dp else 66.dp
+    val isActiveLook = isCurrentPlaying || isDragging
     val scrimBase = if (isDragging) {
         androidx.compose.ui.graphics.lerp(Color.Black, colorScheme.primary, 0.35f)
     } else {
         Color.Black
     }
+    val glowTint = colorScheme.primary
     Box(
         modifier = Modifier
             .width(coverSize * 1.46f)
+            .then(
+                if (isCurrentPlaying && !isDragging) {
+                    Modifier.drawWithCache {
+                        val center = Offset(size.width * 0.44f, size.height * 0.50f)
+                        val maxRadius = size.height * 0.72f
+                        val glowBrush = Brush.radialGradient(
+                            0.0f to glowTint.copy(alpha = 0.44f),
+                            0.52f to glowTint.copy(alpha = 0.19f),
+                            1.0f to Color.Transparent,
+                            center = center,
+                            radius = maxRadius,
+                        )
+                        onDrawBehind {
+                            val energy = audioEnergyProvider().coerceIn(0f, 1f)
+                            val radius = size.height * (0.64f + energy * 0.08f)
+                            val glowAlpha = (0.58f + energy * 0.42f).coerceIn(0f, 1f)
+                            drawCircle(
+                                brush = glowBrush,
+                                radius = radius,
+                                center = center,
+                                alpha = glowAlpha,
+                            )
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .then(if (!isDragging) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.CenterStart,
     ) {
         VinylTrackCover(
             coverUrl = nextTrack.coverUrl(200),
             size = coverSize,
-            isActive = isDragging,
+            isActive = isActiveLook,
             isPopular = nextTrack.isPopular || popularTrackIds.contains(nextTrack.id),
             isPersonalTop = isPersonalTop,
             playCount = allTimePlays,
@@ -3118,12 +3216,12 @@ internal fun buildQueueStripItems(
     }
     val prevStart = (currentIndex - maxSide).coerceAtLeast(0)
     val prev = ArrayList<Pair<Int, Track>>(currentIndex - prevStart)
-    val seen = HashSet<Int>((maxSide * 2).coerceAtMost(queue.size))
-    seen += currentIndex
+    val seen = HashSet<Int>((maxSide * 2 + 1).coerceAtMost(queue.size))
     for (i in prevStart until currentIndex) {
         prev += i to queue[i]
         seen += i
     }
+    seen += currentIndex
     val next = ArrayList<Pair<Int, Track>>(maxSide.coerceAtMost(queue.size))
     for (offset in 1..maxSide) {
         val rawIdx = currentIndex + offset
@@ -3135,11 +3233,39 @@ internal fun buildQueueStripItems(
         if (!seen.add(idx)) continue
         next += idx to queue[idx]
     }
-    val combined = ArrayList<Pair<Int, Track>>(prev.size + next.size)
+    val combined = ArrayList<Pair<Int, Track>>(prev.size + 1 + next.size)
     combined.addAll(prev)
+    combined.add(currentIndex to queue[currentIndex])
     combined.addAll(next)
-    val anchor = if (next.isNotEmpty()) prev.size else (combined.size - 1).coerceAtLeast(0)
-    return combined to anchor
+    return combined to prev.size
+}
+
+internal fun computeCenteredQueueStripScrollTarget(
+    targetIndex: Int,
+    itemCount: Int,
+    viewportWidthPx: Int,
+    beforeContentPaddingPx: Int,
+    afterContentPaddingPx: Int,
+    itemWidthPx: Int,
+    itemSpacingPx: Int,
+): Pair<Int, Int> {
+    if (itemCount <= 1 || targetIndex <= 0 || viewportWidthPx <= 0 || itemWidthPx <= 0) {
+        return 0 to 0
+    }
+    val safeTarget = targetIndex.coerceIn(0, itemCount - 1)
+    val stride = (itemWidthPx + itemSpacingPx).coerceAtLeast(1)
+    val totalContentW = beforeContentPaddingPx.toLong() +
+        itemCount.toLong() * itemWidthPx.toLong() +
+        (itemCount - 1).toLong() * itemSpacingPx.toLong() +
+        afterContentPaddingPx.toLong()
+    val maxScroll = (totalContentW - viewportWidthPx.toLong()).coerceAtLeast(0L).toFloat()
+    val itemCenterX = beforeContentPaddingPx.toFloat() +
+        safeTarget.toFloat() * stride.toFloat() +
+        itemWidthPx.toFloat() * 0.5f
+    val desiredScroll = (itemCenterX - viewportWidthPx.toFloat() * 0.5f).coerceIn(0f, maxScroll)
+    val idx = (desiredScroll / stride.toFloat()).toInt().coerceIn(0, itemCount - 1)
+    val offset = (desiredScroll - idx.toFloat() * stride.toFloat()).roundToInt().coerceAtLeast(0)
+    return idx to offset
 }
 
 internal fun resolveUpcomingQueueMoveIndices(
@@ -3148,19 +3274,8 @@ internal fun resolveUpcomingQueueMoveIndices(
     origDestQueueIndex: Int,
     queueSize: Int,
 ): Pair<Int, Int> {
-    if (queueSize <= 1 || origFromQueueIndex !in 0 until queueSize || origDestQueueIndex !in 0 until queueSize) {
-        return origFromQueueIndex to origDestQueueIndex
-    }
-    val toIndex = when {
-        origFromQueueIndex > currentIndex && origDestQueueIndex < currentIndex -> {
-            (origDestQueueIndex + 1).coerceIn(0, queueSize - 1)
-        }
-        origFromQueueIndex < currentIndex && origDestQueueIndex > currentIndex -> {
-            (origDestQueueIndex - 1).coerceIn(0, queueSize - 1)
-        }
-        else -> origDestQueueIndex
-    }
-    return origFromQueueIndex to toIndex
+    // Strip now includes currentIndex directly, so queue indices map 1:1 on drop (including dragging the current disc).
+    return origFromQueueIndex to origDestQueueIndex
 }
 
 @Composable

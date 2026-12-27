@@ -689,10 +689,11 @@ class YandexMusicApi(
 
     suspend fun getAlbumWithTracks(albumId: Long): Pair<Crate, List<Track>> = withContext(Dispatchers.IO) {
         val album = getJson<AlbumDto>("/albums/$albumId/with-tracks")
+        val albumYear = album.year ?: album.releaseDate?.take(4)?.toIntOrNull()
         val bestSet = album.bests.toSet()
         val tracks = album.volumes.flatten().map { t ->
             val isPop = t.id.toLongOrNull()?.let { it in bestSet } == true
-            t.toDomain(isPopularOverride = isPop)
+            t.toDomain(isPopularOverride = isPop, albumYearOverride = albumYear)
         }
         val crate = album.toCrate().let { c ->
             if (c.trackCount <= 0 && tracks.isNotEmpty()) c.copy(trackCount = tracks.size) else c
@@ -1562,6 +1563,7 @@ class YandexMusicApi(
     private fun TrackDto.toDomain(
         playCount: Int = 0,
         isPopularOverride: Boolean = false,
+        albumYearOverride: Int? = null,
     ): Track {
         val firstAlbum = albums.firstOrNull()
         val refs = artists.mapNotNull { a ->
@@ -1597,6 +1599,7 @@ class YandexMusicApi(
             available = available || isUgc || availableForPremiumUsers == true,
             isPopular = isPopularOverride || best || inBests,
             playCount = playCount,
+            year = firstAlbum?.year ?: firstAlbum?.releaseDate?.take(4)?.toIntOrNull() ?: albumYearOverride,
         )
     }
 

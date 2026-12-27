@@ -47,6 +47,7 @@ data class Track(
     val isPopular: Boolean = false,
     val playCount: Int = 0,
     val localUri: String? = null,
+    val year: Int? = null,
 ) {
     val compositeId: String
         get() = if (!albumId.isNullOrBlank()) "$id:$albumId" else id

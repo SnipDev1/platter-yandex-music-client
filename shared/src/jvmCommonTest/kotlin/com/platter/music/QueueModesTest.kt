@@ -33,6 +33,7 @@ import com.platter.music.ui.player.TonearmGeometry
 import com.platter.music.ui.player.VisibleDragSlot
 import com.platter.music.ui.player.buildQueueDragEntries
 import com.platter.music.ui.player.buildQueueStripItems
+import com.platter.music.ui.player.computeCenteredQueueStripScrollTarget
 import com.platter.music.ui.player.computeEdgeAutoScrollSpeedPx
 import com.platter.music.ui.player.isTrackRowCurrent
 import com.platter.music.ui.player.resolveDragSwapTargetIndex
@@ -454,25 +455,36 @@ class QueueModesTest {
     }
 
     @Test
-    fun `resolveUpcomingQueueMoveIndices handles RepeatMode ALL wraparound cleanly`() {
-        // Queue: [A(0), B(1), C(2=cur), D(3)], upcoming = [D(3), A(0), B(1)]
+    fun `resolveUpcomingQueueMoveIndices maps strip indices 1-to-1 including dragging current disc`() {
+        // Queue: [A(0), B(1), C(2=cur), D(3)], strip now includes C(2) directly.
         val q = listOf(
             Track("A", title = "A", artists = "A"),
             Track("B", title = "B", artists = "B"),
             Track("C", title = "C", artists = "C"),
             Track("D", title = "D", artists = "D"),
         )
-        val (fromWrap, toWrap) = resolveUpcomingQueueMoveIndices(
+        // Dragging playing track C(2) before A(0) keeps C playing at index 0.
+        val (fromCur, toCur) = resolveUpcomingQueueMoveIndices(
+            currentIndex = 2,
+            origFromQueueIndex = 2,
+            origDestQueueIndex = 0,
+            queueSize = 4,
+        )
+        assertEquals(2 to 0, fromCur to toCur)
+        val (movedCurQ, movedCurIdx) = computeQueueWithMovedIndex(q, currentIndex = 2, fromIndex = fromCur, toIndex = toCur)
+        assertEquals(listOf("C", "A", "B", "D"), movedCurQ.map { it.id })
+        assertEquals(0, movedCurIdx)
+
+        // Dragging D(3) onto B(1) moves D to index 1 and shifts current track C to index 3.
+        val (fromOther, toOther) = resolveUpcomingQueueMoveIndices(
             currentIndex = 2,
             origFromQueueIndex = 3,
             origDestQueueIndex = 1,
             queueSize = 4,
         )
-        val (movedQ, movedCur) = computeQueueWithMovedIndex(q, currentIndex = 2, fromIndex = fromWrap, toIndex = toWrap)
-        val upcomingAfter = PlayerState(queue = movedQ, currentIndex = movedCur, repeatMode = RepeatMode.ALL)
-            .upcomingTracks(4)
-            .map { it.second.id }
-        assertEquals(listOf("A", "B", "D"), upcomingAfter)
+        val (movedQ, movedCur) = computeQueueWithMovedIndex(q, currentIndex = 2, fromIndex = fromOther, toIndex = toOther)
+        assertEquals(listOf("A", "D", "B", "C"), movedQ.map { it.id })
+        assertEquals(3, movedCur)
     }
 
     @Test
@@ -616,29 +628,69 @@ class QueueModesTest {
     }
 
     @Test
-    fun `buildQueueStripItems includes previous tracks for left scroll without duplicates`() {
+    fun `buildQueueStripItems includes previous tracks and current disc without duplicates`() {
         val base = sampleQueue().first()
         val bigQueue = List(25) { idx -> base.copy(id = "t$idx") }
 
         val (itemsOff, anchorOff) = buildQueueStripItems(bigQueue, currentIndex = 19, repeatMode = RepeatMode.OFF, maxSide = 60)
-        assertEquals(24, itemsOff.size)
+        assertEquals(25, itemsOff.size)
         assertEquals(19, anchorOff)
         assertEquals(0, itemsOff.first().first)
         assertEquals(18, itemsOff[18].first)
-        assertEquals(20, itemsOff[anchorOff].first)
-        assertEquals(24, itemsOff.size)
+        assertEquals(19, itemsOff[anchorOff].first)
+        assertEquals(20, itemsOff[anchorOff + 1].first)
         assertEquals(itemsOff.size, itemsOff.map { it.first }.toSet().size)
 
         val (itemsEnd, anchorEnd) = buildQueueStripItems(bigQueue, currentIndex = 24, repeatMode = RepeatMode.OFF, maxSide = 60)
-        assertEquals(24, itemsEnd.size)
-        assertEquals(23, anchorEnd)
-        assertEquals(23, itemsEnd[anchorEnd].first)
+        assertEquals(25, itemsEnd.size)
+        assertEquals(24, anchorEnd)
+        assertEquals(24, itemsEnd[anchorEnd].first)
 
         val (itemsAll, anchorAll) = buildQueueStripItems(bigQueue.take(10), currentIndex = 2, repeatMode = RepeatMode.ALL, maxSide = 60)
-        assertEquals(9, itemsAll.size)
+        assertEquals(10, itemsAll.size)
         assertEquals(2, anchorAll)
-        assertEquals(listOf(0, 1, 3, 4, 5, 6, 7, 8, 9), itemsAll.map { it.first })
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), itemsAll.map { it.first })
         assertEquals(itemsAll.size, itemsAll.map { it.first }.toSet().size)
+    }
+
+    @Test
+    fun `computeCenteredQueueStripScrollTarget clamps at edges and centers middle items`() {
+        // itemWidth=100, spacing=10 (stride=110), pad=10, viewport=400, 20 items
+        val start = computeCenteredQueueStripScrollTarget(
+            targetIndex = 0, itemCount = 20, viewportWidthPx = 400,
+            beforeContentPaddingPx = 10, afterContentPaddingPx = 10, itemWidthPx = 100, itemSpacingPx = 10,
+        )
+        assertEquals(0 to 0, start)
+
+        // Track 1 center is at 10 + 110 + 50 = 170 < 200 (half viewport) -> stays pinned to left edge
+        val nearStart = computeCenteredQueueStripScrollTarget(
+            targetIndex = 1, itemCount = 20, viewportWidthPx = 400,
+            beforeContentPaddingPx = 10, afterContentPaddingPx = 10, itemWidthPx = 100, itemSpacingPx = 10,
+        )
+        assertEquals(0 to 0, nearStart)
+
+        // Middle track 10 center is at 10 + 1100 + 50 = 1160 -> scrollX = 960
+        val (midIdx, midOff) = computeCenteredQueueStripScrollTarget(
+            targetIndex = 10, itemCount = 20, viewportWidthPx = 400,
+            beforeContentPaddingPx = 10, afterContentPaddingPx = 10, itemWidthPx = 100, itemSpacingPx = 10,
+        )
+        assertTrue("Expected non-negative scrollOffset, got $midOff", midOff >= 0)
+        val midScrollPx = midIdx * 110 + midOff
+        assertEquals(960, midScrollPx)
+
+        // Last track 19 clamps at maxScroll = (10 + 20*100 + 19*10 + 10) - 400 = 1810
+        val (endIdx, endOff) = computeCenteredQueueStripScrollTarget(
+            targetIndex = 19, itemCount = 20, viewportWidthPx = 400,
+            beforeContentPaddingPx = 10, afterContentPaddingPx = 10, itemWidthPx = 100, itemSpacingPx = 10,
+        )
+        assertEquals(1810, endIdx * 110 + endOff)
+
+        // Short queue fits completely inside viewport -> stays at (0, 0)
+        val shortQueue = computeCenteredQueueStripScrollTarget(
+            targetIndex = 1, itemCount = 2, viewportWidthPx = 400,
+            beforeContentPaddingPx = 10, afterContentPaddingPx = 10, itemWidthPx = 100, itemSpacingPx = 10,
+        )
+        assertEquals(0 to 0, shortQueue)
     }
 
     @Test

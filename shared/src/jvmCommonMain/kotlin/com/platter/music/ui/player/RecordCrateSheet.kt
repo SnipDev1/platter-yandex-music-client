@@ -71,7 +71,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
@@ -1060,6 +1059,7 @@ fun RecordCrateSheet(
                                     hapticsEnabled = hapticsEnabled,
                                     scrollToActiveOnOpen = fromTop,
                                     isQueueMode = fromTop,
+                                    fallbackYear = crate.year ?: crate.releaseDate?.take(4)?.toIntOrNull(),
                                     audioEnergyProvider = audioEnergyProvider,
                                     beatPulseProvider = beatPulseProvider,
                                     bottomContentPadding = listBottomPadding,
@@ -1212,6 +1212,7 @@ private fun TrackCardsList(
     hapticsEnabled: Boolean,
     scrollToActiveOnOpen: Boolean = false,
     isQueueMode: Boolean = false,
+    fallbackYear: Int? = null,
     audioEnergyProvider: () -> Float,
     beatPulseProvider: () -> Float,
     bottomContentPadding: Dp,
@@ -1298,6 +1299,7 @@ private fun TrackCardsList(
                 isQueueMode = isQueueMode,
                 isDragging = true,
                 allTimePlays = listeningStats.countFor(overlayTrack.id, PlayStatsPeriod.ALL_TIME, 0),
+                fallbackYear = fallbackYear,
                 hapticsEnabled = hapticsEnabled,
                 showReorderHandle = true,
                 dragInteractionActive = true,
@@ -1374,6 +1376,7 @@ private fun TrackCardsList(
                             isQueueMode = isQueueMode,
                             isDragging = false,
                             allTimePlays = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, 0),
+                            fallbackYear = fallbackYear,
                             hapticsEnabled = hapticsEnabled,
                             showReorderHandle = onMove != null,
                             dragInteractionActive = draggedKey != null,
@@ -1646,6 +1649,7 @@ internal fun QueueTrackRowCard(
     isQueueMode: Boolean,
     isDragging: Boolean,
     allTimePlays: Int,
+    fallbackYear: Int? = null,
     hapticsEnabled: Boolean,
     showReorderHandle: Boolean,
     dragInteractionActive: Boolean,
@@ -1780,14 +1784,10 @@ internal fun QueueTrackRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(11.dp),
-                    )
+                    val releaseYear = (track.year ?: fallbackYear)?.takeIf { it > 0 }
+                    val durationText = formatDurationMs(track.durationMs)
                     Text(
-                        text = "$allTimePlays · ${formatDurationMs(track.durationMs)}",
+                        text = if (releaseYear != null) "$releaseYear · $durationText" else durationText,
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.5.sp,
                         color = if (isCurrent) colorScheme.primary else colorScheme.onSurfaceVariant,
