@@ -347,6 +347,17 @@ internal fun resolveIsSearchScreenVisible(
     openedCrate == null &&
     activeAllAlbumsRequest == null
 
+internal fun shouldStartTabScroll(
+    currentPage: Int,
+    currentPageOffsetFraction: Float,
+    isScrollActive: Boolean,
+    activeTargetPage: Int?,
+    requestedPage: Int,
+): Boolean {
+    if (isScrollActive && activeTargetPage == requestedPage) return false
+    return currentPage != requestedPage || kotlin.math.abs(currentPageOffsetFraction) >= 0.01f
+}
+
 @Composable
 fun PlatterAppScreen(
     container: PlatterContainer,
@@ -426,6 +437,7 @@ fun PlatterRoot(
     val holidayRecapRevealState = remember { mutableFloatStateOf(0f) }
     val socialRevealState = remember { mutableFloatStateOf(0f) }
     var pagerScrollJob by remember { mutableStateOf<Job?>(null) }
+    var pagerScrollTarget by remember { mutableIntStateOf(-1) }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var draggedEnqueueRootPos by remember { mutableStateOf(Offset.Zero) }
     val miniPlayerBoundsRef = remember { RootValueRef<Rect?>(null) }
@@ -2228,6 +2240,59 @@ fun PlatterRoot(
                     scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                 }
 
+        val navigateToTab: (Int) -> Unit = { index ->
+            val isActiveScroll = pagerScrollJob?.isActive == true
+            val activeTarget = pagerScrollTarget.takeIf { it >= 0 }
+            val settledOnPlayer = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
+                kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
+            val settledOnCollection = pagerState.currentPage == PlatterTab.COLLECTION.ordinal &&
+                kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
+            when {
+                !shouldStartTabScroll(
+                    currentPage = pagerState.currentPage,
+                    currentPageOffsetFraction = pagerState.currentPageOffsetFraction,
+                    isScrollActive = isActiveScroll,
+                    activeTargetPage = activeTarget,
+                    requestedPage = index,
+                ) -> {
+                    if (isActiveScroll && activeTarget == index) {
+                        // Already animating to this tab — do not cancel and restart the spring.
+                    } else if (index == PlatterTab.PLAYER.ordinal && settledOnPlayer) {
+                        when {
+                            showSearch -> showSearch = false
+                            openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
+                        }
+                    } else if (index == PlatterTab.COLLECTION.ordinal && settledOnCollection) {
+                        when {
+                            activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
+                            openedCrate != null -> openedCrate = null
+                            artistStack.isNotEmpty() -> popArtist()
+                            showSearch -> showSearch = false
+                        }
+                    }
+                }
+                else -> {
+                    showSearch = false
+                    if (index != PlatterTab.PLAYER.ordinal) showQueueSheet = false
+                    pagerScrollJob?.cancel()
+                    pagerScrollTarget = index
+                    lateinit var launchedJob: Job
+                    launchedJob = scope.launch {
+                        try {
+                            pagerState.animateScrollToPage(
+                                index,
+                                animationSpec = PlatterMotion.PagerSnapSpring,
+                            )
+                        } finally {
+                            if (pagerScrollJob === launchedJob) {
+                                pagerScrollTarget = -1
+                            }
+                        }
+                    }
+                    pagerScrollJob = launchedJob
+                }
+            }
+        }
         val parentAnimationsActive = LocalPlatterAnimationsActive.current
         val mainPagerArea: @Composable (Modifier) -> Unit = { areaModifier ->
             Box(
@@ -3701,7 +3766,12 @@ fun PlatterRoot(
                     val searchP = effectiveSearchReveal
                     val riseP = maxOf(recapRevealState.floatValue, holidayRecapRevealState.floatValue)
                     val depthP = maxOf(settingsP, rztP, searchP, riseP)
-                    if (depthP > 0.001f) {
+                    val socialP = socialRevealState.floatValue
+                    if (socialP > 0.001f) {
+                        translationX = size.width * socialP
+                        scaleX = 1f
+                        scaleY = 1f
+                    } else if (depthP > 0.001f) {
                         val s = 1f - 0.05f * depthP
                         scaleX = s
                         scaleY = s
@@ -3729,34 +3799,7 @@ fun PlatterRoot(
                             currentTrackHasComments = currentTrackHasComments,
                             controlsLocked = playbackLocked,
                             hapticsEnabled = settings.hapticsEnabled,
-                            onSelectTab = { index ->
-                                val settledOnPlayer = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
-                                    kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
-                                val settledOnCollection = pagerState.currentPage == PlatterTab.COLLECTION.ordinal &&
-                                    kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
-                                if (index == PlatterTab.PLAYER.ordinal && settledOnPlayer) {
-                                    when {
-                                        showSearch -> showSearch = false
-                                        openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
-                                    }
-                                } else if (index == PlatterTab.COLLECTION.ordinal && settledOnCollection) {
-                                    when {
-                                        activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
-                                        openedCrate != null -> openedCrate = null
-                                        artistStack.isNotEmpty() -> popArtist()
-                                        showSearch -> showSearch = false
-                                    }
-                                } else {
-                                    showSearch = false
-                                    pagerScrollJob?.cancel()
-                                    pagerScrollJob = scope.launch {
-                                        pagerState.animateScrollToPage(
-                                            index,
-                                            animationSpec = PlatterMotion.PagerSnapSpring,
-                                        )
-                                    }
-                                }
-                            },
+                            onSelectTab = navigateToTab,
                             onToggleLyrics = { showLyrics = !showLyrics },
                             onLongPressLyrics = {
                                 playerState.currentTrack?.let { tr ->
@@ -3932,35 +3975,6 @@ fun PlatterRoot(
         }
 
         if (isDesktopShell && !showSettings && !showRecap && !showHolidayRecap && activeRztTrack == null) {
-            val handleSelectTab: (Int) -> Unit = { index ->
-                val settledOnPlayer = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
-                    kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
-                val settledOnCollection = pagerState.currentPage == PlatterTab.COLLECTION.ordinal &&
-                    kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
-                if (index == PlatterTab.PLAYER.ordinal && settledOnPlayer) {
-                    when {
-                        showSearch -> showSearch = false
-                        openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
-                    }
-                } else if (index == PlatterTab.COLLECTION.ordinal && settledOnCollection) {
-                    when {
-                        activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
-                        openedCrate != null -> openedCrate = null
-                        artistStack.isNotEmpty() -> popArtist()
-                        showSearch -> showSearch = false
-                    }
-                } else {
-                    showSearch = false
-                    if (index != PlatterTab.PLAYER.ordinal) showQueueSheet = false
-                    pagerScrollJob?.cancel()
-                    pagerScrollJob = scope.launch {
-                        pagerState.animateScrollToPage(
-                            index,
-                            animationSpec = PlatterMotion.PagerSnapSpring,
-                        )
-                    }
-                }
-            }
             if (desktopSidebarExpanded) {
                 PlatformBackHandler(enabled = true) { desktopSidebarExpanded = false }
                 Box(
@@ -3984,7 +3998,7 @@ fun PlatterRoot(
                 onToggleExpanded = { desktopSidebarExpanded = !desktopSidebarExpanded },
                 onSelectTab = { idx ->
                     desktopSidebarExpanded = false
-                    handleSelectTab(idx)
+                    navigateToTab(idx)
                 },
                 onOpenSearch = {
                     desktopSidebarExpanded = false
@@ -4116,42 +4130,17 @@ fun PlatterRoot(
                         fullLyricsModalTrack = tr
                     }
                 },
-                onSelectTab = { index ->
-                    val settledOnPlayer = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
-                        kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
-                    val settledOnCollection = pagerState.currentPage == PlatterTab.COLLECTION.ordinal &&
-                        kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
-                    if (index == PlatterTab.PLAYER.ordinal && settledOnPlayer) {
-                        when {
-                            showSearch -> showSearch = false
-                            openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
-                        }
-                    } else if (index == PlatterTab.COLLECTION.ordinal && settledOnCollection) {
-                        when {
-                            activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
-                            openedCrate != null -> openedCrate = null
-                            artistStack.isNotEmpty() -> popArtist()
-                            showSearch -> showSearch = false
-                        }
-                    } else {
-                        showSearch = false
-                        if (index != PlatterTab.PLAYER.ordinal) {
-                            showQueueSheet = false
-                        }
-                        pagerScrollJob?.cancel()
-                        pagerScrollJob = scope.launch {
-                            pagerState.animateScrollToPage(
-                                index,
-                                animationSpec = PlatterMotion.PagerSnapSpring,
-                            )
-                        }
-                    }
-                },
+                onSelectTab = navigateToTab,
                 onCycleRepeat = { app.playbackController.cycleRepeatMode() },
                 onSetRepeatMode = { mode -> app.playbackController.setRepeatMode(mode) },
                 onShuffleQueue = { app.playbackController.shuffleQueue() },
                 onReverseQueue = { app.playbackController.reverseQueue() },
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        val w = rootBoundsWidthRef.value.takeIf { it > 0f } ?: size.width
+                        translationX = w * socialRevealState.floatValue
+                    },
             )
         }
 
@@ -4227,13 +4216,29 @@ fun PlatterRoot(
                     }
                 }
             }
+            // Clip mini-player to its resting slot above bottom nav and block touches while exiting.
+            Box(
+                modifier = Modifier
+                    .clipToBounds()
+                    .then(
+                        if (!showFloatingMiniPlayer) {
+                            Modifier.pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).consume()
+                                }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
             AnimatedVisibility(
                 visible = showFloatingMiniPlayer,
-                enter = fadeIn(tween(200)) + slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 205f),
+                enter = fadeIn(tween(180)) + slideInVertically(
+                    animationSpec = tween(200, easing = FastOutSlowInEasing),
                 ) { it },
-                exit = fadeOut(tween(150)) + slideOutVertically(
-                    animationSpec = spring(dampingRatio = 0.94f, stiffness = 230f),
+                exit = fadeOut(tween(130)) + slideOutVertically(
+                    animationSpec = tween(150, easing = FastOutSlowInEasing),
                 ) { it },
             ) {
                 CollectionMiniPlayerBar(
@@ -4279,6 +4284,7 @@ fun PlatterRoot(
                     onTogglePlayPause = { app.playbackController.togglePlayPause() },
                     onNext = { app.playbackController.skipNext() },
                 )
+            }
             }
         }
 
@@ -4346,7 +4352,7 @@ fun PlatterRoot(
 
         PlatterLayeredOverlayHost(
             target = if (showListeningRoom) Unit else null,
-            style = PlatterOverlayStyle.CARD_PUSH_LEFT,
+            style = PlatterOverlayStyle.PAGER_SLIDE_LEFT,
             swipeToDismiss = false,
             dimBehind = false,
             onProgressChanged = { socialRevealState.floatValue = it },

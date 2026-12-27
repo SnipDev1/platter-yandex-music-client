@@ -140,4 +140,14 @@ class PlatterNavigationStateTest {
         assertEquals(listOf("alb_1", "alb_2", "alb_3"), deduped.map { it.id })
         assertEquals(listOf("First", "Second", "Third"), deduped.map { it.title })
     }
+
+    @Test
+    fun shouldStartTabScroll_avoidsRestartingSameActiveScrollAndRecoversUnsettledState() {
+        assertFalse(shouldStartTabScroll(currentPage = 0, currentPageOffsetFraction = 0f, isScrollActive = false, activeTargetPage = null, requestedPage = 0))
+        assertTrue(shouldStartTabScroll(currentPage = 0, currentPageOffsetFraction = 0f, isScrollActive = false, activeTargetPage = null, requestedPage = 1))
+        assertFalse(shouldStartTabScroll(currentPage = 0, currentPageOffsetFraction = 0.35f, isScrollActive = true, activeTargetPage = 1, requestedPage = 1))
+        assertTrue(shouldStartTabScroll(currentPage = 0, currentPageOffsetFraction = 0.35f, isScrollActive = true, activeTargetPage = 1, requestedPage = 0))
+        assertTrue(shouldStartTabScroll(currentPage = 1, currentPageOffsetFraction = -0.25f, isScrollActive = false, activeTargetPage = null, requestedPage = 1))
+        assertFalse(shouldStartTabScroll(currentPage = 1, currentPageOffsetFraction = 0f, isScrollActive = false, activeTargetPage = null, requestedPage = 1))
+    }
 }

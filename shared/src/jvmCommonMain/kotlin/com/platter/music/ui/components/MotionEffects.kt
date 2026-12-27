@@ -1207,7 +1207,7 @@ private fun boostLightHaloColor(color: Color, lightExposure: Float): Color {
 object PlatterMotion {
     val OpenSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 195f)
     val CloseSpring = spring<Float>(dampingRatio = 0.94f, stiffness = 225f)
-    val PagerSnapSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 215f)
+    val PagerSnapSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
     val ReorderSpring = spring<IntSize>(dampingRatio = 0.92f, stiffness = 220f)
     val ExpandEnter: EnterTransition = expandVertically(
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f),
@@ -1223,6 +1223,9 @@ enum class PlatterOverlayStyle {
 
     /** Horizontal card push from left with swipe-left dismiss & rounded trailing edge. */
     CARD_PUSH_LEFT,
+
+    /** Full-width side-by-side slide from left matching Player <-> Collection pager scrolling. */
+    PAGER_SLIDE_LEFT,
 
     /** Island-like vertical scale/rise reveal modeled on PlayerQueueIsland. */
     ISLAND_RISE,
@@ -1255,13 +1258,15 @@ fun <T : Any> PlatterLayeredOverlayHost(
     val risePx = remember(density) { with(density) { 28.dp.toPx() } }
     var isDraggingBack by remember { mutableStateOf(false) }
 
+    val openSpec = if (style == PlatterOverlayStyle.PAGER_SLIDE_LEFT) PlatterMotion.PagerSnapSpring else PlatterMotion.OpenSpring
+    val closeSpec = if (style == PlatterOverlayStyle.PAGER_SLIDE_LEFT) PlatterMotion.PagerSnapSpring else PlatterMotion.CloseSpring
     LaunchedEffect(target != null) {
         if (target != null) {
             retained = target
             withFrameNanos { }
-            progress.animateTo(1f, PlatterMotion.OpenSpring)
+            progress.animateTo(1f, openSpec)
         } else if (retained != null) {
-            progress.animateTo(0f, PlatterMotion.CloseSpring)
+            progress.animateTo(0f, closeSpec)
             latestOnProgress(0f)
             retained = null
         }
@@ -1366,6 +1371,12 @@ fun <T : Any> PlatterLayeredOverlayHost(
                             val dir = if (style == PlatterOverlayStyle.CARD_PUSH_LEFT) -1f else 1f
                             translationX = dir * inv * minOf(size.width * 0.14f, 120.dp.toPx())
                             alpha = p
+                            clip = false
+                            shadowElevation = 0f
+                        }
+                        PlatterOverlayStyle.PAGER_SLIDE_LEFT -> {
+                            translationX = -size.width * inv
+                            alpha = 1f
                             clip = false
                             shadowElevation = 0f
                         }

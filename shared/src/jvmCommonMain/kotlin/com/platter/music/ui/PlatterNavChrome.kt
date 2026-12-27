@@ -556,7 +556,7 @@ internal fun PortraitBottomNavIsland(
         modifier = modifier
             .navigationBarsPadding()
             .padding(bottom = 8.dp)
-            .zIndex(18f)
+            .zIndex(21f)
             .graphicsLayer {
                 val r = revealProvider()
                 alpha = r
@@ -669,7 +669,7 @@ internal fun PortraitBottomNavIsland(
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .padding(3.dp),
+                            .padding(horizontal = 3.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -679,6 +679,7 @@ internal fun PortraitBottomNavIsland(
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()
+                                    .padding(vertical = 3.dp)
                                     .graphicsLayer { alpha = indicatorAlphaState.value },
                             ) {
                                 val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
