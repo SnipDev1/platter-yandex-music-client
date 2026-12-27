@@ -238,6 +238,10 @@ import com.platter.music.ui.components.IncomingReactionState
 import com.platter.music.ui.components.IncomingReactionToastOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LivingLightAuroraBackground
+import com.platter.music.ui.components.PlatterLayeredOverlayHost
+import com.platter.music.ui.components.PlatterMotion
+import com.platter.music.ui.components.PlatterOverlayStyle
+import com.platter.music.ui.components.computeCardStackTransform
 import com.platter.music.ui.components.TrackCommentsSheet
 import com.platter.music.ui.components.TrackLyricsModal
 import com.platter.music.ui.components.rememberIncomingReactionState
@@ -415,6 +419,21 @@ fun PlatterRoot(
     val queueCapsuleBoundsRef = remember { mutableStateOf<Rect?>(null) }
     val waveOpenFractionState = remember { mutableFloatStateOf(0f) }
     val waveCapsuleBoundsRef = remember { mutableStateOf<Rect?>(null) }
+    val searchRevealState = remember { mutableFloatStateOf(0f) }
+    val artistRevealState = remember { mutableFloatStateOf(0f) }
+    val settingsRevealState = remember { mutableFloatStateOf(0f) }
+    val rztRevealState = remember { mutableFloatStateOf(0f) }
+    val recapRevealState = remember { mutableFloatStateOf(0f) }
+    val holidayRecapRevealState = remember { mutableFloatStateOf(0f) }
+    var pagerDragSourcePage by remember { mutableIntStateOf(pagerState.currentPage) }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.currentPageOffsetFraction }
+            .collect { (scrolling, offset) ->
+                if (!scrolling && kotlin.math.abs(offset) < 0.001f) {
+                    pagerDragSourcePage = pagerState.currentPage
+                }
+            }
+    }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var draggedEnqueueRootPos by remember { mutableStateOf(Offset.Zero) }
     val miniPlayerBoundsRef = remember { RootValueRef<Rect?>(null) }
@@ -956,7 +975,7 @@ fun PlatterRoot(
         openedCrate = null
         showQueueSheet = false
         if (pagerState.currentPage != PlatterTab.COLLECTION.ordinal) {
-            scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
+            scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
         }
         if (pushToStack) {
             artistStack = if (artistStack.lastOrNull()?.first == artistId) {
@@ -1064,7 +1083,7 @@ fun PlatterRoot(
         if (crate.type == CrateType.MY_WAVE) {
             app.playbackController.playWave()
             showSearch = false
-            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+            scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
             return
         }
         if (crate.type == CrateType.ARTIST && crate.ownerUid != null) {
@@ -1076,7 +1095,7 @@ fun PlatterRoot(
         openedCrate = crate
         openedCrateTracks = emptyList()
         if (!stayOnCurrentPage && pagerState.currentPage != PlatterTab.COLLECTION.ordinal) {
-            scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
+            scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
         }
         isCrateLoading = true
         scope.launch {
@@ -1113,7 +1132,7 @@ fun PlatterRoot(
             val tracks = resolved?.second?.takeIf { it.isNotEmpty() } ?: cached
             if (tracks.isNotEmpty()) {
                 app.playbackController.playCrate(targetCrate, tracks, 0)
-                pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
+                pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
             } else {
                 snackbarHostState.showSnackbar(strings.playlistOpenFailedMsg)
             }
@@ -1137,7 +1156,7 @@ fun PlatterRoot(
             )
             app.playbackController.playCrate(crate, cleanList, idx)
         }
-        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
     }
 
     fun handleRenamePlaylist(crate: Crate, newTitle: String) {
@@ -1206,7 +1225,7 @@ fun PlatterRoot(
             trackCount = list.size,
         )
         app.playbackController.playCrate(crate, list, idx)
-        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
     }
 
     fun openAlbumForTrack(track: Track) {
@@ -1354,7 +1373,7 @@ fun PlatterRoot(
         }
         app.playbackController.playWave(seeds = seeds, title = "${strings.vibeWavePrefix}${crate.title}")
         showSearch = false
-        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
     }
 
     LaunchedEffect(isAuthenticated, pendingYandexLink) {
@@ -1398,7 +1417,7 @@ fun PlatterRoot(
                             artistStack = emptyList()
                             showQueueSheet = false
                             app.playbackController.playCrate(albumPair.first, albumPair.second, idxInAlbum)
-                            pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
+                            pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                         } else {
                             val tr = runUiCatching { app.repository.loadExternalTrack(link.trackId, link.albumId) }.getOrNull()
                             if (tr != null) {
@@ -1407,7 +1426,7 @@ fun PlatterRoot(
                                 artistStack = emptyList()
                                 showQueueSheet = false
                                 app.playbackController.playSingleTrack(tr)
-                                pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
+                                pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                             } else {
                                 snackbarHostState.showSnackbar(strings.linkOpenFailedMsg)
                             }
@@ -1486,7 +1505,7 @@ fun PlatterRoot(
                         artistStack = emptyList()
                         showQueueSheet = false
                         app.playbackController.playWave()
-                        pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
+                        pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                     } else {
                         snackbarHostState.showSnackbar(strings.roomPermissionDeniedMsg)
                     }
@@ -2031,13 +2050,13 @@ fun PlatterRoot(
                                 artistStack = emptyList()
                                 activeAllAlbumsRequest = null
                                 showSearch = true
-                                pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal)
+                                pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                             }
                             DesktopShortcutAction.TAB_PLAYER -> {
-                                pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal)
+                                pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                             }
                             DesktopShortcutAction.TAB_COLLECTION -> {
-                                pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal)
+                                pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                             }
                             DesktopShortcutAction.OPEN_SETTINGS -> {
                                 showSettings = !showSettings
@@ -2207,7 +2226,7 @@ fun PlatterRoot(
                         !showLyrics &&
                         pagerState.currentPage != PlatterTab.PLAYER.ordinal,
                 ) {
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                 }
 
         val parentAnimationsActive = LocalPlatterAnimationsActive.current
@@ -2392,23 +2411,61 @@ fun PlatterRoot(
                 }
                 val pagerContent: @Composable PagerScope.(Int) -> Unit = { page ->
                     // Keep Player spinning seamlessly across tab drags; start Collection animations once pager settles.
-                    val overlaysClear = !showSettings &&
-                        !showRecap &&
-                        !showHolidayRecap &&
-                        activeRztTrack == null
+                    val overlaysClear = settingsRevealState.floatValue < 0.999f &&
+                        recapRevealState.floatValue < 0.999f &&
+                        holidayRecapRevealState.floatValue < 0.999f &&
+                        rztRevealState.floatValue < 0.999f
                     val isPageVisible = overlaysClear && when (page) {
                         PlatterTab.PLAYER.ordinal -> pagerState.currentPage == page ||
                             pagerState.isScrollInProgress ||
                             kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.001f
-                        else -> pagerState.currentPage == page && !pagerState.isScrollInProgress
+                        else -> pagerState.currentPage == page ||
+                            pagerState.isScrollInProgress ||
+                            kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.001f
                     }
+                    val isIncomingPage = page != pagerDragSourcePage
                     CompositionLocalProvider(
                         LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clipToBounds(),
+                                .zIndex(if (isIncomingPage) 2f else 1f)
+                                .graphicsLayer {
+                                    val t = computeCardStackTransform(
+                                        page = page,
+                                        sourcePage = pagerDragSourcePage,
+                                        scrollPos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f),
+                                        viewportSpanPx = (if (isLandscape) size.height else size.width).coerceAtLeast(1f),
+                                    )
+                                    if (isLandscape) {
+                                        translationY = t.translationPx
+                                    } else {
+                                        translationX = t.translationPx
+                                    }
+                                    scaleX = t.scale
+                                    scaleY = t.scale
+                                    if (t.cornerRadiusDp > 0.5f) {
+                                        shape = RoundedCornerShape(t.cornerRadiusDp.roundToInt().coerceIn(0, 28).dp)
+                                        clip = true
+                                        shadowElevation = t.shadowElevationDp.dp.toPx()
+                                    } else {
+                                        clip = false
+                                        shadowElevation = 0f
+                                    }
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    val t = computeCardStackTransform(
+                                        page = page,
+                                        sourcePage = pagerDragSourcePage,
+                                        scrollPos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f),
+                                        viewportSpanPx = (if (isLandscape) size.height else size.width).coerceAtLeast(1f),
+                                    )
+                                    if (t.scrimAlpha > 0.002f) {
+                                        drawRect(Color.Black.copy(alpha = t.scrimAlpha))
+                                    }
+                                },
                         ) {
                             when (PlatterTab.entries[page]) {
                             PlatterTab.PLAYER -> {
@@ -2476,7 +2533,7 @@ fun PlatterRoot(
                                         artistStack = emptyList()
                                         activeAllAlbumsRequest = null
                                         showSearch = true
-                                        scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
+                                        scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                                     },
                                     audioEnergyProvider = energyProvider,
                                     beatPulseProvider = beatProvider,
@@ -2727,19 +2784,27 @@ fun PlatterRoot(
                             }
 
                             PlatterTab.COLLECTION -> {
-                            val collectionRootOccluded = showSearch || openedArtistId != null
+                            val collectionRootOccluded = searchRevealState.floatValue >= 0.999f || artistRevealState.floatValue >= 0.999f
                             Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(
                                 LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible && !collectionRootOccluded),
                             ) {
                             Box(
-                                modifier = if (collectionRootOccluded) {
+                                modifier = (if (collectionRootOccluded) {
                                     Modifier
                                         .fillMaxSize()
                                         .drawWithContent {}
                                         .clearAndSetSemantics { invisibleToUser() }
                                 } else {
                                     Modifier.fillMaxSize()
+                                }).graphicsLayer {
+                                    val topProgress = maxOf(searchRevealState.floatValue, artistRevealState.floatValue)
+                                    if (topProgress > 0.001f) {
+                                        val s = 1f - 0.055f * topProgress
+                                        scaleX = s
+                                        scaleY = s
+                                        translationX = -size.width * 0.12f * topProgress
+                                    }
                                 },
                             ) {
                             CollectionScreen(
@@ -2783,7 +2848,7 @@ fun PlatterRoot(
                                         app.playbackController.togglePlayPause()
                                     } else {
                                         app.playbackController.playWave()
-                                        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                                        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                                     }
                                 },
                                 onOpenWaveTuner = { showWaveTuner = true },
@@ -2885,9 +2950,16 @@ fun PlatterRoot(
                             )
                             }
                             }
-                            if (showSearch) {
-                                val searchOccludedByArtist = openedArtistId != null
-                                PlatformBackHandler(enabled = isCollectionTabActive && !searchOccludedByArtist) { showSearch = false }
+                            val searchOccludedByArtist = artistRevealState.floatValue >= 0.999f
+                            PlatformBackHandler(enabled = showSearch && isCollectionTabActive && !searchOccludedByArtist) { showSearch = false }
+                            PlatterLayeredOverlayHost(
+                                target = if (showSearch) Unit else null,
+                                style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
+                                swipeToDismiss = !searchOccludedByArtist,
+                                onProgressChanged = { searchRevealState.floatValue = it },
+                                onDismissRequest = { showSearch = false },
+                                modifier = Modifier.fillMaxSize().zIndex(8f),
+                            ) { _, triggerDismiss ->
                                 Box(
                                     modifier = (if (searchOccludedByArtist) {
                                         Modifier
@@ -2897,6 +2969,15 @@ fun PlatterRoot(
                                     } else {
                                         Modifier.fillMaxSize()
                                     })
+                                        .graphicsLayer {
+                                            val p = artistRevealState.floatValue
+                                            if (p > 0.001f) {
+                                                val s = 1f - 0.05f * p
+                                                scaleX = s
+                                                scaleY = s
+                                                translationX = -size.width * 0.12f * p
+                                            }
+                                        }
                                         .clickable(
                                             enabled = !searchOccludedByArtist,
                                             interactionSource = remember { MutableInteractionSource() },
@@ -2916,7 +2997,7 @@ fun PlatterRoot(
                                         audioEnergyProvider = energyProvider,
                                         onCyclePlayStatsPeriod = cycleStatsPeriod,
                                         onOpenTrackStats = { statsTrack = it },
-                                        onClose = { showSearch = false },
+                                        onClose = triggerDismiss,
                                         onSearch = { q, type ->
                                             searchJob?.cancel()
                                             var job: Job? = null
@@ -2966,7 +3047,14 @@ fun PlatterRoot(
                                     )
                                 }
                             }
-                            openedArtistId?.let { activeArtistId ->
+                            PlatterLayeredOverlayHost(
+                                target = openedArtistId?.let { it to openedArtistName },
+                                style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
+                                swipeToDismiss = true,
+                                onProgressChanged = { artistRevealState.floatValue = it },
+                                onDismissRequest = ::popArtist,
+                                modifier = Modifier.fillMaxSize().zIndex(12f),
+                            ) { (activeArtistId, activeArtistName), triggerDismiss ->
                                 key(activeArtistId) {
                                     Box(
                                         modifier = Modifier
@@ -2978,12 +3066,12 @@ fun PlatterRoot(
                                             ),
                                     ) {
                                         ArtistScreen(
-                                            artistName = openedArtistName,
+                                            artistName = activeArtistName,
                                             pageData = artistPageData,
                                             tracks = artistTracks,
                                             isLoading = isArtistLoading,
                                             errorMessage = artistErrorMessage,
-                                            onRetry = { openArtist(activeArtistId, openedArtistName, pushToStack = false) },
+                                            onRetry = { openArtist(activeArtistId, activeArtistName, pushToStack = false) },
                                             isLoadingMore = isArtistLoadingMore,
                                             hasMoreTracks = artistHasMore,
                                             activeTrackId = playerState.currentTrack?.id,
@@ -2999,13 +3087,13 @@ fun PlatterRoot(
                                             beatPulseProvider = beatProvider,
                                             onCyclePlayStatsPeriod = cycleStatsPeriod,
                                             onOpenTrackStats = { statsTrack = it },
-                                            onBack = ::popArtist,
-                                            backEnabled = isCollectionTabActive,
+                                            onBack = triggerDismiss,
+                                            backEnabled = openedArtistId != null && isCollectionTabActive,
                                             onPlayTrack = { idx, list ->
                                                 val artistCrate = Crate(
                                                     id = "art_$activeArtistId",
                                                     type = CrateType.ARTIST,
-                                                    title = artistPageData?.name ?: openedArtistName,
+                                                    title = artistPageData?.name ?: activeArtistName,
                                                     ownerUid = activeArtistId,
                                                     trackCount = list.size,
                                                 )
@@ -3016,11 +3104,11 @@ fun PlatterRoot(
                                                     seeds = listOf("artist:$aid"),
                                                     title = "${strings.vibeWavePrefix}$name",
                                                 )
-                                                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                                                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                                             },
                                             onToggleLikeArtist = {
                                                 val aid = artistPageData?.artistId ?: activeArtistId
-                                                val name = artistPageData?.name ?: openedArtistName
+                                                val name = artistPageData?.name ?: activeArtistName
                                                 val cov = artistPageData?.coverUri
                                                 val nextLiked = !likedArtistIds.contains(aid)
                                                 scope.launch {
@@ -3152,7 +3240,7 @@ fun PlatterRoot(
                             }
                         }
                     }
-                    val mainPagerSnapSpec = remember { spring<Float>(dampingRatio = 0.92f, stiffness = 230f) }
+                    val mainPagerSnapSpec = PlatterMotion.PagerSnapSpring
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -3258,7 +3346,10 @@ fun PlatterRoot(
                     },
                 ),
         ) {
-            val mainAreaOccluded = showSettings || showRecap || showHolidayRecap || activeRztTrack != null
+            val mainAreaOccluded = settingsRevealState.floatValue >= 0.999f ||
+                recapRevealState.floatValue >= 0.999f ||
+                holidayRecapRevealState.floatValue >= 0.999f ||
+                rztRevealState.floatValue >= 0.999f
             val visibleAmbientUrls = remember(curAmbientUrl, prevAmbientUrl, nextAmbientUrl) {
                 listOfNotNull(curAmbientUrl, prevAmbientUrl, nextAmbientUrl).distinct()
             }
@@ -3435,6 +3526,13 @@ fun PlatterRoot(
                                             .graphicsLayer {
                                                 scaleX = 1.18f
                                                 scaleY = 1.18f
+                                                val pagerFrac = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                                                val overlayShift = (
+                                                    searchRevealState.floatValue * 0.045f +
+                                                        artistRevealState.floatValue * 0.045f +
+                                                        settingsRevealState.floatValue * 0.045f
+                                                    ).coerceAtMost(0.065f)
+                                                translationX = size.width * (0.03f - pagerFrac * 0.055f - overlayShift)
                                                 val darkMix = stableLiveAccentProvider().darkMix
                                                 val base = (0.42f + (0.44f - 0.42f) * darkMix) * bgIntensityState.value
                                                 val phase = resolveSwipeTransitionPhase(
@@ -3709,13 +3807,25 @@ fun PlatterRoot(
             )
 
             Box(
-                modifier = if (mainAreaOccluded) {
+                modifier = (if (mainAreaOccluded) {
                     Modifier
                         .fillMaxSize()
                         .drawWithContent {}
                         .clearAndSetSemantics { invisibleToUser() }
                 } else {
                     Modifier.fillMaxSize()
+                }).graphicsLayer {
+                    val pushP = maxOf(settingsRevealState.floatValue, rztRevealState.floatValue)
+                    val riseP = maxOf(recapRevealState.floatValue, holidayRecapRevealState.floatValue)
+                    val depthP = maxOf(pushP, riseP)
+                    if (depthP > 0.001f) {
+                        val s = 1f - 0.05f * depthP
+                        scaleX = s
+                        scaleY = s
+                        if (pushP > 0.001f) {
+                            translationX = -size.width * 0.10f * pushP
+                        }
+                    }
                 },
             ) {
                 if (isDesktopShell) {
@@ -3752,7 +3862,7 @@ fun PlatterRoot(
                                     scope.launch {
                                         pagerState.animateScrollToPage(
                                             index,
-                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 230f),
+                                            animationSpec = PlatterMotion.PagerSnapSpring,
                                         )
                                     }
                                 }
@@ -3781,7 +3891,14 @@ fun PlatterRoot(
             }
 
             // Fullscreen Settings Page overlay opened from Collection
-            if (showSettings) {
+            PlatterLayeredOverlayHost(
+                target = if (showSettings) Unit else null,
+                style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
+                swipeToDismiss = true,
+                onProgressChanged = { settingsRevealState.floatValue = it },
+                onDismissRequest = { showSettings = false },
+                modifier = Modifier.fillMaxSize().zIndex(28f),
+            ) { _, triggerDismiss ->
                 PlatterSettingsOverlay(
                     app = app,
                     uiActions = uiActions,
@@ -3796,7 +3913,7 @@ fun PlatterRoot(
                     snackbarHostState = snackbarHostState,
                     statusTop = statusTop,
                     navBottom = navBottom,
-                    onDismiss = { showSettings = false },
+                    onDismiss = triggerDismiss,
                     onOpenRecap = {
                         showSettings = false
                         openRecap()
@@ -3838,7 +3955,7 @@ fun PlatterRoot(
                     scope.launch {
                         pagerState.animateScrollToPage(
                             index,
-                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 230f),
+                            animationSpec = PlatterMotion.PagerSnapSpring,
                         )
                     }
                 }
@@ -3874,7 +3991,7 @@ fun PlatterRoot(
                     artistStack = emptyList()
                     activeAllAlbumsRequest = null
                     showSearch = true
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal) }
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                 },
                 onOpenSocial = {
                     desktopSidebarExpanded = false
@@ -3927,9 +4044,11 @@ fun PlatterRoot(
             onOpenDetailedRecap = { period -> openRecap(period) },
             onSelectRecapPeriod = { recapPeriod = it },
             onRetryRecap = { recapReloadTick++ },
-            onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) } },
+            onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) } },
             onDismissHolidayRecap = { showHolidayRecap = false },
             onDismissRecap = { showRecap = false },
+            onHolidayRecapProgressChanged = { holidayRecapRevealState.floatValue = it },
+            onRecapProgressChanged = { recapRevealState.floatValue = it },
         )
 
         if (showingModalQueueSheet && playerState.activeCrate != null) {
@@ -4014,7 +4133,7 @@ fun PlatterRoot(
                         scope.launch {
                             pagerState.animateScrollToPage(
                                 index,
-                                animationSpec = spring(dampingRatio = 0.92f, stiffness = 230f),
+                                animationSpec = PlatterMotion.PagerSnapSpring,
                             )
                         }
                     }
@@ -4101,8 +4220,12 @@ fun PlatterRoot(
             }
             AnimatedVisibility(
                 visible = showFloatingMiniPlayer,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it },
-                exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it },
+                enter = fadeIn(tween(200)) + slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 205f),
+                ) { it },
+                exit = fadeOut(tween(150)) + slideOutVertically(
+                    animationSpec = spring(dampingRatio = 0.94f, stiffness = 230f),
+                ) { it },
             ) {
                 CollectionMiniPlayerBar(
                     playerState = playerState,
@@ -4130,7 +4253,7 @@ fun PlatterRoot(
                     onOpenPlayer = {
                         isMiniQueueExpanded = false
                         showQueueSheet = false
-                        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                        scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                     },
                     onToggleLike = { app.playbackController.toggleLikeCurrent() },
                     onToggleDislike = { app.playbackController.toggleDislikeCurrent() },
@@ -4203,7 +4326,7 @@ fun PlatterRoot(
             onApplyWave = { tuning ->
                 showSearch = false
                 app.playbackController.playWave(listOf("user:onyourwave"), strings.myWaveTitle, tuning)
-                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
             },
             onDismissWaveTuner = {
                 waveOpenFractionState.floatValue = 0f
@@ -4238,7 +4361,7 @@ fun PlatterRoot(
                 onDragTracksToQueueMove = handleDragTracksToQueueMove,
                 onDragTracksToQueueEnd = handleDragTracksToQueueEnd,
                 onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
-                onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) } },
+                onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) } },
                 onSettledChanged = { settled ->
                     if (settled && !socialDrawerSettled) {
                         contentBackdrop.lastRecordNanos = 0L
@@ -4357,7 +4480,7 @@ fun PlatterRoot(
                     if (!changeSourceLocked && playerState.currentTrack?.id != liveMenuTrack.id) {
                         app.playbackController.playSingleTrack(liveMenuTrack)
                     }
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                 },
                 onOpenAlbum = {
                     showQueueSheet = false
@@ -4380,7 +4503,7 @@ fun PlatterRoot(
                         seeds = listOf("track:${liveMenuTrack.id}"),
                         title = "${strings.vibeWavePrefix}${liveMenuTrack.title}",
                     )
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal) }
+                    scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                 },
                 onToggleLike = { app.playbackController.toggleLikeTrack(liveMenuTrack) },
                 onDownload = {
@@ -4468,7 +4591,14 @@ fun PlatterRoot(
             )
         }
 
-        activeRztTrack?.let { rztTarget ->
+        PlatterLayeredOverlayHost(
+            target = activeRztTrack,
+            style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
+            swipeToDismiss = true,
+            onProgressChanged = { rztRevealState.floatValue = it },
+            onDismissRequest = { activeRztTrack = null },
+            modifier = Modifier.fillMaxSize().zIndex(45f),
+        ) { rztTarget, triggerDismiss ->
             var rztOverlayState by remember(rztTarget.id) {
                 mutableStateOf(app.rztClient.peekCached(rztTarget) ?: RztLookupState.Loading)
             }
@@ -4482,10 +4612,8 @@ fun PlatterRoot(
                     app.rztClient.clearCache()
                     rztRefreshEpoch++
                 },
-                onDismiss = { activeRztTrack = null },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(45f),
+                onDismiss = triggerDismiss,
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -4541,7 +4669,14 @@ fun PlatterRoot(
         }
     }
 
-    customLyricsTarget?.let { target ->
+    PlatterLayeredOverlayHost(
+        target = customLyricsTarget,
+        style = PlatterOverlayStyle.ISLAND_RISE,
+        swipeToDismiss = false,
+        dimBehind = false,
+        onDismissRequest = { customLyricsTarget = null },
+        modifier = Modifier.fillMaxSize().zIndex(52f),
+    ) { target, _ ->
         var entries by remember(target.id) { mutableStateOf<List<CustomLyricsEntryDto>>(emptyList()) }
         var isLoading by remember(target.id) { mutableStateOf(true) }
         var errorMsg by remember(target.id) { mutableStateOf<String?>(null) }
@@ -4628,11 +4763,17 @@ fun PlatterRoot(
                 }
             },
             onDismiss = { customLyricsTarget = null },
-            modifier = Modifier.zIndex(52f),
         )
     }
 
-    lyricsEditorTarget?.let { (target, initialLyrics) ->
+    PlatterLayeredOverlayHost(
+        target = lyricsEditorTarget,
+        style = PlatterOverlayStyle.ISLAND_RISE,
+        swipeToDismiss = false,
+        dimBehind = false,
+        onDismissRequest = { lyricsEditorTarget = null },
+        modifier = Modifier.fillMaxSize().zIndex(54f),
+    ) { (target, initialLyrics), _ ->
         LyricsEditorSheet(
             track = target,
             initialLyrics = initialLyrics,
@@ -4675,7 +4816,6 @@ fun PlatterRoot(
                 }
             },
             onDismiss = { lyricsEditorTarget = null },
-            modifier = Modifier.zIndex(54f),
         )
     }
 
@@ -5399,12 +5539,21 @@ private fun PlatterRecapOverlaysHost(
     onNavigateToPlayer: () -> Unit,
     onDismissHolidayRecap: () -> Unit,
     onDismissRecap: () -> Unit,
+    onHolidayRecapProgressChanged: (Float) -> Unit = {},
+    onRecapProgressChanged: (Float) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
 
-    if (showHolidayRecap) {
+    PlatterLayeredOverlayHost(
+        target = if (showHolidayRecap) Unit else null,
+        style = PlatterOverlayStyle.ISLAND_RISE,
+        swipeToDismiss = false,
+        onProgressChanged = onHolidayRecapProgressChanged,
+        onDismissRequest = onDismissHolidayRecap,
+        modifier = Modifier.fillMaxSize().zIndex(36f),
+    ) { _, triggerDismiss ->
         val fallbackPri = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
         val fallbackSec = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
         val currentVolume by app.playbackController.volumeFlow.collectAsStateWithLifecycle()
@@ -5437,7 +5586,7 @@ private fun PlatterRecapOverlaysHost(
             },
             onPlayTopPlaylistInPlayer = { track, all ->
                 app.playbackController.endRecapSoundtrack(restorePrevious = false)
-                onDismissHolidayRecap()
+                triggerDismiss()
                 onPlayStatsTrackList(track, all, "Итоги 2026 · Топ треки")
             },
             onStartMyWave = {
@@ -5446,12 +5595,12 @@ private fun PlatterRecapOverlaysHost(
                 onNavigateToPlayer()
             },
             onOpenArtist = { aid, name ->
-                onDismissHolidayRecap()
+                triggerDismiss()
                 onOpenArtist(aid, name)
             },
             onStartWaveByArtist = { aid, name ->
                 app.playbackController.endRecapSoundtrack(restorePrevious = false)
-                onDismissHolidayRecap()
+                triggerDismiss()
                 app.playbackController.playWave(
                     seeds = listOf("artist:$aid"),
                     title = "${strings.vibeWavePrefix}$name",
@@ -5459,20 +5608,26 @@ private fun PlatterRecapOverlaysHost(
                 onNavigateToPlayer()
             },
             onOpenAlbum = { albumId ->
-                onDismissHolidayRecap()
+                triggerDismiss()
                 onOpenAlbum(albumId)
             },
             onOpenDetailedStats = {
-                onDismissHolidayRecap()
+                triggerDismiss()
                 onOpenDetailedRecap(PlayStatsPeriod.YEAR)
             },
-            onDismiss = onDismissHolidayRecap,
+            onDismiss = triggerDismiss,
             statusTopDp = statusTop,
-            modifier = Modifier.zIndex(36f),
         )
     }
 
-    if (showRecap) {
+    PlatterLayeredOverlayHost(
+        target = if (showRecap) Unit else null,
+        style = PlatterOverlayStyle.ISLAND_RISE,
+        swipeToDismiss = false,
+        onProgressChanged = onRecapProgressChanged,
+        onDismissRequest = onDismissRecap,
+        modifier = Modifier.fillMaxSize().zIndex(35f),
+    ) { _, triggerDismiss ->
         val recapToShow = currentRecap ?: ListeningRecapCalculator.compute(
             period = recapPeriod,
             snapshot = ListeningStatsSnapshot.EMPTY,
@@ -5504,8 +5659,7 @@ private fun PlatterRecapOverlaysHost(
                 onNavigateToPlayer()
             },
             onOpenAlbum = onOpenAlbum,
-            onDismiss = onDismissRecap,
-            modifier = Modifier.zIndex(35f),
+            onDismiss = triggerDismiss,
         )
     }
 }
@@ -5659,7 +5813,14 @@ private fun PlatterTrackCommentsOverlays(
     val strings = LocalPlatterStrings.current
     val scope = rememberCoroutineScope()
 
-    commentsSheetTrack?.let { target ->
+    PlatterLayeredOverlayHost(
+        target = commentsSheetTrack,
+        style = PlatterOverlayStyle.ISLAND_RISE,
+        swipeToDismiss = false,
+        dimBehind = false,
+        onDismissRequest = onDismissCommentsSheet,
+        modifier = Modifier.fillMaxSize().zIndex(42f),
+    ) { target, triggerDismiss ->
         val comments = friendsState.trackCommentsByTrackId[target.id].orEmpty()
         TrackCommentsSheet(
             track = target,
@@ -5677,8 +5838,7 @@ private fun PlatterTrackCommentsOverlays(
                     scope.launch { snackbarHostState.showSnackbar(err.localizedMessage ?: strings.syncFailedMsg) }
                 }
             },
-            onDismiss = onDismissCommentsSheet,
-            modifier = Modifier.zIndex(42f),
+            onDismiss = triggerDismiss,
         )
     }
 }

@@ -263,7 +263,7 @@ fun ChatConversationSheet(
         if (!isExiting) {
             isExiting = true
             scope.launch {
-                openAnim.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
+                openAnim.animateTo(0f, PlatterMotion.CloseSpring)
                 latestOnDismiss()
             }
         }
@@ -277,7 +277,7 @@ fun ChatConversationSheet(
     }
     LaunchedEffect(Unit) {
         withFrameNanosDummy()
-        openAnim.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 360f))
+        openAnim.animateTo(1f, PlatterMotion.OpenSpring)
     }
 
     val leftSwipeModifier = Modifier.pointerInput(dismissThresholdPx) {
@@ -478,7 +478,11 @@ fun ChatConversationSheet(
                 }
 
                 // Media attachment tray
-                AnimatedVisibility(visible = showAttachPicker) {
+                AnimatedVisibility(
+                    visible = showAttachPicker,
+                    enter = PlatterMotion.ExpandEnter,
+                    exit = PlatterMotion.ExpandExit,
+                ) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = cardBg,

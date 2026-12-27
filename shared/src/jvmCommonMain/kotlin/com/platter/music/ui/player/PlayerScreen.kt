@@ -169,6 +169,7 @@ import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LocalIsFckCensorTrack
 import com.platter.music.ui.components.LocalPopularTrackIds
 import com.platter.music.ui.components.OrbitalSpectrumHalo
+import com.platter.music.ui.components.PlatterMotion
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.computeOrbitalTransitionAlpha
 import com.platter.music.ui.components.resolveDiscMedalStyle
@@ -766,7 +767,11 @@ fun PlayerScreen(
                                 verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 6.dp),
                             ) {
                                 if (!desktopInlineMode) {
-                                    AnimatedVisibility(visible = playerState.isRemoteMirror && track != null) {
+                                    AnimatedVisibility(
+                                        visible = playerState.isRemoteMirror && track != null,
+                                        enter = PlatterMotion.ExpandEnter,
+                                        exit = PlatterMotion.ExpandExit,
+                                    ) {
                                         RemoteMirrorBanner(
                                             deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
                                             deviceType = playerState.remoteDeviceType,
@@ -2781,6 +2786,7 @@ private fun TopQueueBar(
                     afterContentPaddingPx = layoutInfo.afterContentPadding.takeIf { it > 0 } ?: stripPadPx,
                     itemWidthPx = itemW,
                     itemSpacingPx = stripSpacingPx,
+                    anchorCenterOffsetPx = with(density) { (coverSizeDp * 0.5f).roundToPx() },
                 )
                 val stride = (itemW + stripSpacingPx).coerceAtLeast(1)
                 val curPx = rowState.firstVisibleItemIndex * stride + rowState.firstVisibleItemScrollOffset
@@ -3248,6 +3254,7 @@ internal fun computeCenteredQueueStripScrollTarget(
     afterContentPaddingPx: Int,
     itemWidthPx: Int,
     itemSpacingPx: Int,
+    anchorCenterOffsetPx: Int = itemWidthPx / 2,
 ): Pair<Int, Int> {
     if (itemCount <= 1 || targetIndex <= 0 || viewportWidthPx <= 0 || itemWidthPx <= 0) {
         return 0 to 0
@@ -3261,7 +3268,7 @@ internal fun computeCenteredQueueStripScrollTarget(
     val maxScroll = (totalContentW - viewportWidthPx.toLong()).coerceAtLeast(0L).toFloat()
     val itemCenterX = beforeContentPaddingPx.toFloat() +
         safeTarget.toFloat() * stride.toFloat() +
-        itemWidthPx.toFloat() * 0.5f
+        anchorCenterOffsetPx.toFloat()
     val desiredScroll = (itemCenterX - viewportWidthPx.toFloat() * 0.5f).coerceIn(0f, maxScroll)
     val idx = (desiredScroll / stride.toFloat()).toInt().coerceIn(0, itemCount - 1)
     val offset = (desiredScroll - idx.toFloat() * stride.toFloat()).roundToInt().coerceAtLeast(0)

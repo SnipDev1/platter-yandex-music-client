@@ -162,13 +162,13 @@ fun ListeningRoomSheet(
         if (!isExiting && !swipeState.isDismissing) {
             isExiting = true
             scope.launch {
-                sheetProgress.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
+                sheetProgress.animateTo(0f, PlatterMotion.CloseSpring)
                 onDismiss()
             }
         }
     }
     LaunchedEffect(Unit) {
-        sheetProgress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 360f))
+        sheetProgress.animateTo(1f, PlatterMotion.OpenSpring)
     }
     PlatformBackHandler(onBack = triggerDismiss)
 
@@ -526,7 +526,11 @@ fun ListeningRoomSheetBody(
                                 modifier = Modifier.size(18.dp),
                             )
                         }
-                        AnimatedVisibility(visible = createAdvancedExpanded) {
+                        AnimatedVisibility(
+                            visible = createAdvancedExpanded,
+                            enter = PlatterMotion.ExpandEnter,
+                            exit = PlatterMotion.ExpandExit,
+                        ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 extraPerms.forEach { perm ->
                                     PermissionSwitchRow(

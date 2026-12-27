@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.music.platform.PlatformOAuthWebView
+import com.platter.music.ui.components.PlatterMotion
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -197,7 +198,11 @@ fun AuthScreen(
                     )
                 }
 
-                AnimatedVisibility(visible = showManualInput) {
+                AnimatedVisibility(
+                    visible = showManualInput,
+                    enter = PlatterMotion.ExpandEnter,
+                    exit = PlatterMotion.ExpandExit,
+                ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()

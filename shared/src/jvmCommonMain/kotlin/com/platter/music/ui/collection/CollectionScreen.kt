@@ -163,6 +163,7 @@ import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.ui.components.AllTopAlbumsSheet
 import com.platter.music.ui.components.AllTopArtistsSheet
+import com.platter.music.ui.components.PlatterMotion
 import com.platter.music.ui.components.AllTopTracksSheet
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
@@ -1034,7 +1035,7 @@ fun CollectionScreen(
         PlatformBackHandler(onBack = triggerDismiss)
         LaunchedEffect(target.id) {
             withFrameNanos { }
-            sheetOpenAnim.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 360f))
+            sheetOpenAnim.animateTo(1f, PlatterMotion.OpenSpring)
         }
 
         val cardFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.44f)
@@ -1714,7 +1715,7 @@ internal fun AllAlbumsSheet(
             scope.launch {
                 openAnim.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    animationSpec = PlatterMotion.CloseSpring,
                 )
                 latestOnDismiss()
             }
@@ -1732,7 +1733,7 @@ internal fun AllAlbumsSheet(
         withFrameNanos { }
         openAnim.animateTo(
             targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+            animationSpec = PlatterMotion.OpenSpring,
         )
     }
     LaunchedEffect(isSearchOpen) {

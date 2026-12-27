@@ -40,13 +40,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -147,6 +151,7 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     var query by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf("all") }
+    var filterMenuExpanded by remember { mutableStateOf(false) }
 
     fun hideKeyboard() {
         focusManager.clearFocus(force = true)
@@ -164,18 +169,20 @@ fun SearchScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val searchFocusRequester = remember { FocusRequester() }
-    val rowShape = remember { RoundedCornerShape(18.dp) }
+    val blockShape = remember { RoundedCornerShape(22.dp) }
     val sharedLikedPulse = LocalLikedPulseAlpha.current
-    val rowBgColor = remember(deckColors.isDark) {
-        Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.46f)
+    val blockBgColor = remember(deckColors.isDark) {
+        Color.White.copy(alpha = if (deckColors.isDark) 0.06f else 0.44f)
     }
-    val rowBorderColor = remember(deckColors.isDark) {
-        Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.55f)
+    val blockBorderColor = remember(deckColors.isDark) {
+        Color.White.copy(alpha = if (deckColors.isDark) 0.11f else 0.50f)
     }
     val iconBtnBg = remember(deckColors.isDark) {
-        Color.White.copy(alpha = if (deckColors.isDark) 0.09f else 0.50f)
+        Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.48f)
     }
+    val dividerColor = colorScheme.outlineVariant.copy(alpha = 0.22f)
     LaunchedEffect(Unit) {
+        delay(260L)
         searchFocusRequester.requestFocus()
     }
 
@@ -218,300 +225,350 @@ fun SearchScreen(
                             .widthIn(max = 860.dp),
                         contentPadding = PaddingValues(
                             start = 14.dp,
-                            top = statusTop + 118.dp,
+                            top = statusTop + 68.dp,
                             end = 14.dp,
                             bottom = navBottom + 16.dp + bottomContentPadding,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (results.artists.isNotEmpty()) {
-                        item(key = "artists_section", contentType = "artistsSection") {
-                            Text(
-                                text = strings.artistsCaps,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.primary,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                itemsIndexed(results.artists, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchArtist" }) { _, artist ->
-                                    Column(
-                                        modifier = Modifier
-                                            .width(86.dp)
-                                            .clickable {
-                                                artist.ownerUid?.let { aid ->
-                                                    hideKeyboard()
-                                                    onOpenArtist(aid, artist.title)
-                                                }
-                                            },
-                                        horizontalAlignment = Alignment.CenterHorizontally,
+                            item(key = "artists_section", contentType = "artistsSection") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(blockShape)
+                                        .background(blockBgColor)
+                                        .border(0.8.dp, blockBorderColor, blockShape)
+                                        .padding(vertical = 12.dp),
+                                ) {
+                                    Text(
+                                        text = strings.artistsCaps,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.8.sp,
+                                        color = colorScheme.primary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
+                                        itemsIndexed(results.artists, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchArtist" }) { _, artist ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(80.dp)
+                                                    .clickable {
+                                                        artist.ownerUid?.let { aid ->
+                                                            hideKeyboard()
+                                                            onOpenArtist(aid, artist.title)
+                                                        }
+                                                    },
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(62.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colorScheme.surfaceVariant),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    val url = artist.coverUrl(200)
+                                                    if (url != null) {
+                                                        AsyncImage(
+                                                            model = url,
+                                                            contentDescription = artist.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            Icons.Rounded.Person,
+                                                            contentDescription = null,
+                                                            tint = colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(5.dp))
+                                                Text(
+                                                    text = artist.title,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colorScheme.onSurface,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (results.tracks.isNotEmpty()) {
+                            item(key = "tracks_section", contentType = "tracksSection") {
+                                val popularTrackIds = LocalPopularTrackIds.current
+                                val isFckCensor = LocalIsFckCensorTrack.current
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(blockShape)
+                                        .background(blockBgColor)
+                                        .border(0.8.dp, blockBorderColor, blockShape)
+                                        .padding(top = 12.dp, bottom = 4.dp),
+                                ) {
+                                    Text(
+                                        text = strings.tracksCaps,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.8.sp,
+                                        color = colorScheme.primary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    results.tracks.forEachIndexed { idx, track ->
+                                        val isLiked = likedTrackIds.contains(track.id)
                                         Box(
                                             modifier = Modifier
-                                                .size(66.dp)
-                                                .clip(CircleShape)
-                                                .background(colorScheme.surfaceVariant),
-                                            contentAlignment = Alignment.Center,
+                                                .fillMaxWidth()
+                                                .then(
+                                                    if (isLiked) {
+                                                        Modifier.likedPulseBorderAndTint(
+                                                            enabled = true,
+                                                            alphaState = sharedLikedPulse,
+                                                            cornerRadius = 0.dp,
+                                                            borderWidth = 0.dp,
+                                                            tintAlphaFactor = 0.06f,
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                ),
                                         ) {
-                                            val url = artist.coverUrl(200)
-                                            if (url != null) {
-                                                AsyncImage(
-                                                    model = url,
-                                                    contentDescription = artist.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                VinylTrackCover(
+                                                    coverUrl = track.coverUrl(200),
+                                                    size = 46.dp,
+                                                    isPopular = track.isPopular || popularTrackIds.contains(track.id),
+                                                    isPersonalTop = personalTopTrackIds.contains(track.id),
+                                                    playCount = listeningStats.countFor(track.id, playStatsPeriod, 0),
+                                                    playStatsPeriod = playStatsPeriod,
+                                                    showCornerRibbon = false,
+                                                    onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
+                                                    onLongPressPlayStats = { onOpenTrackStats(track) },
+                                                    audioEnergyProvider = audioEnergyProvider,
+                                                    animateEffects = animationsActive,
+                                                    modifier = Modifier.trackCoverDragToQueue(
+                                                        track = track,
+                                                        hapticsEnabled = hapticsEnabled,
+                                                        onTap = {
+                                                            hideKeyboard()
+                                                            onPlayTrack(track, results.tracks)
+                                                        },
+                                                        onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                                        onDragMove = onDragTracksToQueueMove,
+                                                        onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                                        onDragCancel = onDragTracksToQueueCancel,
+                                                    ),
                                                 )
-                                            } else {
-                                                Icon(
-                                                    Icons.Rounded.Person,
-                                                    contentDescription = null,
-                                                    tint = colorScheme.onSurfaceVariant,
-                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Row(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .desktopRightClick { onLongPressTrack(track) }
+                                                        .combinedClickable(
+                                                            onClick = {
+                                                                hideKeyboard()
+                                                                onPlayTrack(track, results.tracks)
+                                                            },
+                                                            onLongClick = {
+                                                                if (hapticsEnabled) {
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                }
+                                                                onLongPressTrack(track)
+                                                            },
+                                                        ),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = track.title,
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
+                                                            fontSize = 12.sp,
+                                                            color = colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        if (isFckCensor(track.id)) {
+                                                            FckCensorBadge(compact = true)
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(32.dp)
+                                                                .clip(CircleShape)
+                                                                .background(if (isLiked) LikedPink.copy(alpha = 0.16f) else iconBtnBg)
+                                                                .clickable { onToggleLikeTrack(track) },
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                                contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
+                                                                tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        }
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(32.dp)
+                                                                .clip(CircleShape)
+                                                                .background(iconBtnBg)
+                                                                .clickable {
+                                                                    hideKeyboard()
+                                                                    onLongPressTrack(track)
+                                                                },
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.MoreVert,
+                                                                contentDescription = null,
+                                                                tint = colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(5.dp))
-                                        Text(
-                                            text = artist.title,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = colorScheme.onSurface,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        if (idx < results.tracks.lastIndex) {
+                                            HorizontalDivider(
+                                                thickness = 0.5.dp,
+                                                color = dividerColor,
+                                                modifier = Modifier.padding(horizontal = 14.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    if (results.tracks.isNotEmpty()) {
-                        item(key = "tracks_label", contentType = "sectionLabel") {
-                            Text(
-                                text = strings.tracksCaps,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.primary,
-                            )
-                        }
-                        itemsIndexed(results.tracks, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchTrackRow" }) { _, track ->
-                            val isLiked = likedTrackIds.contains(track.id)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(rowShape)
-                                    .background(rowBgColor)
-                                    .then(
-                                        if (isLiked) {
-                                            Modifier.likedPulseBorderAndTint(
-                                                enabled = true,
-                                                alphaState = sharedLikedPulse,
-                                                cornerRadius = 18.dp,
-                                                borderWidth = 1.2.dp,
-                                                tintAlphaFactor = 0.04f,
-                                            )
-                                        } else {
-                                            Modifier.border(0.8.dp, rowBorderColor, rowShape)
-                                        },
-                                    ),
-                            ) {
-                                val popularTrackIds = LocalPopularTrackIds.current
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                        if (results.albums.isNotEmpty()) {
+                            item(key = "albums_section", contentType = "albumsSection") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(blockShape)
+                                        .background(blockBgColor)
+                                        .border(0.8.dp, blockBorderColor, blockShape)
+                                        .padding(vertical = 12.dp),
                                 ) {
-                                    VinylTrackCover(
-                                        coverUrl = track.coverUrl(200),
-                                        size = 48.dp,
-                                        isPopular = track.isPopular || popularTrackIds.contains(track.id),
-                                        isPersonalTop = personalTopTrackIds.contains(track.id),
-                                        playCount = listeningStats.countFor(track.id, playStatsPeriod, 0),
-                                        playStatsPeriod = playStatsPeriod,
-                                        showCornerRibbon = false,
-                                        onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                                        onLongPressPlayStats = { onOpenTrackStats(track) },
-                                        audioEnergyProvider = audioEnergyProvider,
-                                        animateEffects = animationsActive,
-                                        modifier = Modifier.trackCoverDragToQueue(
-                                            track = track,
-                                            hapticsEnabled = hapticsEnabled,
-                                            onTap = {
-                                                hideKeyboard()
-                                                onPlayTrack(track, results.tracks)
-                                            },
-                                            onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
-                                            onDragMove = onDragTracksToQueueMove,
-                                            onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
-                                            onDragCancel = onDragTracksToQueueCancel,
-                                        ),
+                                    Text(
+                                        text = strings.albumsCaps,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.8.sp,
+                                        color = colorScheme.primary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                                     )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .desktopRightClick { onLongPressTrack(track) }
-                                            .combinedClickable(
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        itemsIndexed(results.albums, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchAlbum" }) { _, album ->
+                                            CollectionCard(
+                                                crate = album,
+                                                isLiked = album.isLiked || likedAlbumIds.contains(album.id),
+                                                isPopular = album.isPopular,
+                                                audioEnergyProvider = audioEnergyProvider,
                                                 onClick = {
                                                     hideKeyboard()
-                                                    onPlayTrack(track, results.tracks)
+                                                    onOpenCrate(album)
                                                 },
-                                                onLongClick = {
-                                                    if (hapticsEnabled) {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    }
-                                                    onLongPressTrack(track)
-                                                },
-                                            ),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = track.title,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.width(142.dp),
                                             )
-                                            Text(
-                                                text = "${track.artists} · ${formatDurationMs(track.durationMs)}",
-                                                fontSize = 12.sp,
-                                                color = colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            if (LocalIsFckCensorTrack.current(track.id)) {
-                                                FckCensorBadge(compact = true)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(iconBtnBg)
-                                                    .clickable {
-                                                        hideKeyboard()
-                                                        onStartWaveByTrack(track)
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.GraphicEq,
-                                                    contentDescription = strings.waveByTrackDesc,
-                                                    tint = androidx.compose.ui.graphics.lerp(colorScheme.onSurface, colorScheme.primary, 0.45f),
-                                                    modifier = Modifier.size(17.dp),
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isLiked) LikedPink.copy(alpha = 0.16f) else iconBtnBg)
-                                                    .clickable { onToggleLikeTrack(track) },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                                    contentDescription = if (isLiked) strings.unlikeDesc else strings.likeDesc,
-                                                    tint = if (isLiked) LikedPink else colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(17.dp),
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(iconBtnBg)
-                                                    .clickable {
-                                                        hideKeyboard()
-                                                        onLongPressTrack(track)
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.MoreVert,
-                                                    contentDescription = null,
-                                                    tint = colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(17.dp),
-                                                )
-                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    if (results.albums.isNotEmpty()) {
-                        item(key = "albums_section", contentType = "albumsSection") {
-                            Text(
-                                text = strings.albumsCaps,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.primary,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                itemsIndexed(results.albums, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchAlbum" }) { _, album ->
-                                    CollectionCard(
-                                        crate = album,
-                                        isLiked = album.isLiked || likedAlbumIds.contains(album.id),
-                                        isPopular = album.isPopular,
-                                        audioEnergyProvider = audioEnergyProvider,
-                                        onClick = {
-                                            hideKeyboard()
-                                            onOpenCrate(album)
-                                        },
-                                        modifier = Modifier.width(148.dp),
+                        if (results.playlists.isNotEmpty()) {
+                            item(key = "playlists_section", contentType = "playlistsSection") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(blockShape)
+                                        .background(blockBgColor)
+                                        .border(0.8.dp, blockBorderColor, blockShape)
+                                        .padding(vertical = 12.dp),
+                                ) {
+                                    Text(
+                                        text = strings.playlistsCaps,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.8.sp,
+                                        color = colorScheme.primary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        itemsIndexed(results.playlists, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchPlaylist" }) { _, pl ->
+                                            CollectionCard(
+                                                crate = pl,
+                                                isLiked = false,
+                                                isPopular = pl.isPopular,
+                                                audioEnergyProvider = audioEnergyProvider,
+                                                onClick = {
+                                                    hideKeyboard()
+                                                    onOpenCrate(pl)
+                                                },
+                                                modifier = Modifier.width(142.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (results.tracks.isEmpty() && results.albums.isEmpty() && results.playlists.isEmpty() && results.artists.isEmpty()) {
+                            item(key = "empty_state", contentType = "emptyState") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 32.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = strings.nothingFound,
+                                        color = colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
                         }
-                    }
-
-                    if (results.playlists.isNotEmpty()) {
-                        item(key = "playlists_section", contentType = "playlistsSection") {
-                            Text(
-                                text = strings.playlistsCaps,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.primary,
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                itemsIndexed(results.playlists, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchPlaylist" }) { _, pl ->
-                                    CollectionCard(
-                                        crate = pl,
-                                        isLiked = false,
-                                        isPopular = pl.isPopular,
-                                        audioEnergyProvider = audioEnergyProvider,
-                                        onClick = {
-                                            hideKeyboard()
-                                            onOpenCrate(pl)
-                                        },
-                                        modifier = Modifier.width(148.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (results.tracks.isEmpty() && results.albums.isEmpty() && results.playlists.isEmpty() && results.artists.isEmpty()) {
-                        item(key = "empty_state", contentType = "emptyState") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 32.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = strings.nothingFound,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
                         item(key = "bottom_spacer", contentType = "bottomSpacer") { Spacer(modifier = Modifier.height(18.dp)) }
                     }
                     PlatformVerticalScrollbar(
@@ -519,7 +576,7 @@ fun SearchScreen(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
-                            .padding(end = 2.dp, top = statusTop + 114.dp, bottom = navBottom + bottomContentPadding),
+                            .padding(end = 2.dp, top = statusTop + 64.dp, bottom = navBottom + bottomContentPadding),
                     )
                 }
             }
@@ -535,6 +592,16 @@ fun SearchScreen(
                 .displayCutoutPadding()
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
+            val filters = remember(strings) {
+                listOf(
+                    "all" to strings.filterAll,
+                    "track" to strings.filterTracks,
+                    "artist" to strings.filterArtists,
+                    "album" to strings.filterAlbums,
+                    "playlist" to strings.filterPlaylists,
+                )
+            }
+            val selectedFilterLabel = filters.firstOrNull { it.first == selectedType }?.second ?: strings.filterAll
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -629,7 +696,7 @@ fun SearchScreen(
                         if (query.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
                                     .background(colorScheme.onSurface.copy(alpha = 0.08f))
                                     .clickable { query = "" },
@@ -639,58 +706,82 @@ fun SearchScreen(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = strings.clear,
                                     tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            val filters = remember(strings) {
-                listOf(
-                    "all" to strings.filterAll,
-                    "track" to strings.filterTracks,
-                    "artist" to strings.filterArtists,
-                    "album" to strings.filterAlbums,
-                    "playlist" to strings.filterPlaylists,
-                )
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filters, key = { it.first }, contentType = { "filterChip" }) { (key, label) ->
-                    val selected = selectedType == key
-                    Box(
+                Box {
+                    Row(
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(44.dp)
                             .liquidGlass(
-                                cornerRadius = 17.dp,
+                                cornerRadius = 22.dp,
                                 isDark = deckColors.isDark,
-                                tint = if (selected) colorScheme.primary else Color.Transparent,
-                                strong = selected,
+                                tint = if (selectedType != "all") colorScheme.primary else Color.Transparent,
+                                strong = selectedType != "all",
                                 useContentBackdrop = false,
                                 blurRadius = 0.dp,
-                                refractionThickness = 12.dp,
-                                dispersion = 3.8f,
+                                refractionThickness = 14.dp,
+                                dispersion = 4.0f,
                                 shapeOverride = CircleShape,
                             )
-                            .then(
-                                if (selected) {
-                                    Modifier.border(1.dp, colorScheme.primary.copy(alpha = 0.78f), CircleShape)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .clickable(role = Role.Tab) { selectedType = key }
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center,
+                            .clickable(role = Role.DropdownList) { filterMenuExpanded = true }
+                            .padding(start = 12.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = label,
+                            text = selectedFilterLabel,
                             fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selectedType != "all") colorScheme.primary else colorScheme.onSurface,
+                            maxLines = 1,
                         )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (selectedType != "all") colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = filterMenuExpanded,
+                        onDismissRequest = { filterMenuExpanded = false },
+                        containerColor = Color(0xFF1A1E28).copy(alpha = 0.96f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                    ) {
+                        filters.forEach { (key, label) ->
+                            val isSelected = selectedType == key
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    selectedType = key
+                                    filterMenuExpanded = false
+                                },
+                            )
+                        }
                     }
                 }
             }

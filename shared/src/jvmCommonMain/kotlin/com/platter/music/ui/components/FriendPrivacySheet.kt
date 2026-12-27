@@ -161,7 +161,11 @@ fun FriendPrivacySettingsContent(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            AnimatedVisibility(visible = playlistsExpanded) {
+            AnimatedVisibility(
+                visible = playlistsExpanded,
+                enter = PlatterMotion.ExpandEnter,
+                exit = PlatterMotion.ExpandExit,
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     hideablePlaylists.forEach { (kind, title) ->
                         val isHidden = kind in privacy.hiddenPlaylistKinds
@@ -233,13 +237,13 @@ fun FriendPrivacySheet(
         if (!isExiting && !swipeState.isDismissing) {
             isExiting = true
             scope.launch {
-                sheetProgress.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
+                sheetProgress.animateTo(0f, PlatterMotion.CloseSpring)
                 onDismiss()
             }
         }
     }
     LaunchedEffect(Unit) {
-        sheetProgress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 360f))
+        sheetProgress.animateTo(1f, PlatterMotion.OpenSpring)
     }
     PlatformBackHandler(onBack = triggerDismiss)
 

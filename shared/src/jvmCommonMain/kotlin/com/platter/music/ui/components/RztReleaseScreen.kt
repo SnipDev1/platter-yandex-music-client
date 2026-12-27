@@ -575,7 +575,11 @@ private fun RztReviewCard(review: RztReview) {
             maxLines = if (expanded || !needsToggle) Int.MAX_VALUE else 4,
             overflow = TextOverflow.Ellipsis,
         )
-        AnimatedVisibility(visible = needsToggle) {
+        AnimatedVisibility(
+            visible = needsToggle,
+            enter = PlatterMotion.ExpandEnter,
+            exit = PlatterMotion.ExpandExit,
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,

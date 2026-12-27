@@ -1,13 +1,26 @@
 package com.platter.music.ui.components
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -1177,4 +1190,245 @@ private fun boostLightHaloColor(color: Color, lightExposure: Float): Color {
         else -> Triple(c, 0f, x)
     }
     return lerp(color, Color(rr + m, gg + m, bb + m, color.alpha), lightExposure)
+}
+
+/**
+ * Shared liquid-glass motion language anchored on PlayerQueueIsland's feel.
+ */
+object PlatterMotion {
+    val OpenSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 195f)
+    val CloseSpring = spring<Float>(dampingRatio = 0.94f, stiffness = 225f)
+    val PagerSnapSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 215f)
+    val ReorderSpring = spring<IntSize>(dampingRatio = 0.92f, stiffness = 220f)
+    val ExpandEnter: EnterTransition = expandVertically(
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f),
+    ) + fadeIn(tween(200))
+    val ExpandExit: ExitTransition = shrinkVertically(
+        animationSpec = spring(dampingRatio = 0.94f, stiffness = 240f),
+    ) + fadeOut(tween(150))
+}
+
+data class CardStackTransform(
+    val zIndex: Float,
+    val translationPx: Float,
+    val scale: Float,
+    val scrimAlpha: Float,
+    val cornerRadiusDp: Float,
+    val shadowElevationDp: Float,
+)
+
+/**
+ * Computes direction-aware card-stack layering for Player <-> Collection transitions:
+ * incoming card slides over the stationary receding card with rounded edges & subtle depth.
+ */
+fun computeCardStackTransform(
+    page: Int,
+    sourcePage: Int,
+    scrollPos: Float,
+    viewportSpanPx: Float,
+): CardStackTransform {
+    val clampedPos = scrollPos.coerceIn(0f, 1f)
+    val safeSource = sourcePage.coerceIn(0, 1)
+    val incomingPage = 1 - safeSource
+    val progress = if (safeSource == 0) clampedPos else (1f - clampedPos)
+    val inTransition = progress > 0.001f && progress < 0.999f
+    if (!inTransition) {
+        return CardStackTransform(
+            zIndex = if (page == incomingPage && progress >= 0.999f) 2f else 1f,
+            translationPx = 0f,
+            scale = 1f,
+            scrimAlpha = 0f,
+            cornerRadiusDp = 0f,
+            shadowElevationDp = 0f,
+        )
+    }
+    return if (page == incomingPage) {
+        CardStackTransform(
+            zIndex = 2f,
+            translationPx = 0f,
+            scale = 1f,
+            scrimAlpha = 0f,
+            cornerRadiusDp = (1f - progress) * 28f,
+            shadowElevationDp = 22f * (1f - progress * 0.35f),
+        )
+    } else {
+        // Cancel 88% of pager's natural translation so the bottom card glides subtly at 12% parallax.
+        val sign = if (safeSource == 0) 1f else -1f
+        CardStackTransform(
+            zIndex = 1f,
+            translationPx = sign * progress * viewportSpanPx * 0.88f,
+            scale = 1f - 0.06f * progress,
+            scrimAlpha = 0.35f * progress,
+            cornerRadiusDp = progress * 20f,
+            shadowElevationDp = 0f,
+        )
+    }
+}
+
+enum class PlatterOverlayStyle {
+    /** Horizontal card push from right with swipe-right dismiss & rounded leading edge. */
+    CARD_PUSH_RIGHT,
+
+    /** Island-like vertical scale/rise reveal modeled on PlayerQueueIsland. */
+    ISLAND_RISE,
+}
+
+/**
+ * Keeps overlay content mounted until the exit animation completes and reports live
+ * reveal progress (0f = hidden, 1f = settled) for coordinated backdrop/card parallax.
+ */
+@Composable
+fun <T : Any> PlatterLayeredOverlayHost(
+    target: T?,
+    style: PlatterOverlayStyle = PlatterOverlayStyle.CARD_PUSH_RIGHT,
+    swipeToDismiss: Boolean = style == PlatterOverlayStyle.CARD_PUSH_RIGHT,
+    dimBehind: Boolean = true,
+    onProgressChanged: (Float) -> Unit = {},
+    onDismissRequest: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable (value: T, triggerDismiss: () -> Unit) -> Unit,
+) {
+    var retained by remember { mutableStateOf<T?>(target) }
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val latestOnProgress by rememberUpdatedState(onProgressChanged)
+    val latestOnDismiss by rememberUpdatedState(onDismissRequest)
+    var hostWidthPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
+    val dismissThresholdPx = remember(density) { with(density) { 82.dp.toPx() } }
+    val edgeGrabPx = remember(density) { with(density) { 28.dp.toPx() } }
+    val risePx = remember(density) { with(density) { 28.dp.toPx() } }
+    var isDraggingBack by remember { mutableStateOf(false) }
+
+    LaunchedEffect(target != null) {
+        if (target != null) {
+            retained = target
+            withFrameNanos { }
+            progress.animateTo(1f, PlatterMotion.OpenSpring)
+        } else if (retained != null) {
+            progress.animateTo(0f, PlatterMotion.CloseSpring)
+            latestOnProgress(0f)
+            retained = null
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { progress.value }.collect { v ->
+            latestOnProgress(v.coerceIn(0f, 1f))
+        }
+    }
+
+    val activeValue = target ?: retained ?: return
+    if (target != null) retained = target
+
+    val triggerDismiss: () -> Unit = {
+        latestOnDismiss?.invoke()
+    }
+
+    val swipeModifier = if (swipeToDismiss && onDismissRequest != null) {
+        Modifier.pointerInput(dismissThresholdPx, edgeGrabPx) {
+            val slop = viewConfiguration.touchSlop * 1.2f
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val fromLeftEdge = down.position.x <= edgeGrabPx
+                var dragging = false
+                val vel = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                while (true) {
+                    val event = awaitPointerEvent(
+                        if (fromLeftEdge) PointerEventPass.Initial else PointerEventPass.Main,
+                    )
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    vel.addPosition(change.uptimeMillis, change.position)
+                    if (!change.pressed) {
+                        if (dragging) {
+                            isDraggingBack = false
+                            val vx = vel.calculateVelocity().x
+                            val p = progress.value
+                            if (p < 0.72f || (vx > 520f && p < 0.94f)) {
+                                latestOnDismiss?.invoke()
+                            } else {
+                                scope.launch { progress.animateTo(1f, PlatterMotion.OpenSpring) }
+                            }
+                        }
+                        break
+                    }
+                    val dx = change.position.x - down.position.x
+                    val dy = change.position.y - down.position.y
+                    if (!dragging) {
+                        if (!fromLeftEdge && change.isConsumed) break
+                        if (abs(dy) > slop && abs(dy) > abs(dx)) break
+                        if (dx > slop && dx > abs(dy) * 1.25f) {
+                            dragging = true
+                            isDraggingBack = true
+                            change.consume()
+                        }
+                    } else {
+                        change.consume()
+                        val w = hostWidthPx.coerceAtLeast(1f)
+                        val next = (1f - (dx / w)).coerceIn(0f, 1f)
+                        scope.launch { progress.snapTo(next) }
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { if (it.width > 0) hostWidthPx = it.width.toFloat() },
+    ) {
+        if (dimBehind) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = (progress.value * 0.36f).coerceIn(0f, 0.36f)
+                    }
+                    .background(Color.Black),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(swipeModifier)
+                .graphicsLayer {
+                    val p = progress.value.coerceIn(0f, 1f)
+                    val inv = 1f - p
+                    when (style) {
+                        PlatterOverlayStyle.CARD_PUSH_RIGHT -> {
+                            translationX = inv * size.width
+                            val radiusDp = if (p < 0.999f || isDraggingBack) (inv * 28f).coerceAtLeast(if (isDraggingBack) 14f else 0f) else 0f
+                            if (radiusDp > 0.5f) {
+                                shape = RoundedCornerShape(radiusDp.dp)
+                                clip = true
+                                shadowElevation = 22.dp.toPx() * (0.4f + 0.6f * p)
+                            } else {
+                                clip = false
+                                shadowElevation = 0f
+                            }
+                        }
+                        PlatterOverlayStyle.ISLAND_RISE -> {
+                            alpha = p
+                            val s = 0.94f + 0.06f * p
+                            scaleX = s
+                            scaleY = s
+                            translationY = inv * risePx
+                            if (p < 0.999f) {
+                                shape = RoundedCornerShape((inv * 28f).dp)
+                                clip = true
+                                shadowElevation = 18.dp.toPx() * p
+                            } else {
+                                clip = false
+                                shadowElevation = 0f
+                            }
+                        }
+                    }
+                },
+        ) {
+            content(activeValue, triggerDismiss)
+        }
+    }
 }

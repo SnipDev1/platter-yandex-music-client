@@ -1069,7 +1069,11 @@ private fun TopArtistRow(
                 modifier = Modifier.size(18.dp),
             )
         }
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = PlatterMotion.ExpandEnter,
+            exit = PlatterMotion.ExpandExit,
+        ) {
             MonthlyStreamsChart(
                 buckets = artist.monthlyBuckets,
                 modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),

@@ -724,7 +724,11 @@ fun DiscBackTrackMenu(
                             )
                         }
                     }
-                    AnimatedVisibility(visible = showSleepOptions) {
+                    AnimatedVisibility(
+                        visible = showSleepOptions,
+                        enter = PlatterMotion.ExpandEnter,
+                        exit = PlatterMotion.ExpandExit,
+                    ) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(5.dp),
