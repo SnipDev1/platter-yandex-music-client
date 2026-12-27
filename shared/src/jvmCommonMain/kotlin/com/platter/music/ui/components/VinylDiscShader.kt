@@ -261,23 +261,6 @@ internal fun DrawScope.drawFallbackVinylDisc(
         radius = platterRadius * 0.985f,
         center = platterCenter,
     )
-    if (whiteRainbow > 0.01f && isDark) {
-        val wr = whiteRainbow.coerceIn(0f, 1f)
-        val prismPhase = ((lightTilt.x - lightTilt.y) * 0.14f).coerceIn(-0.18f, 0.18f)
-        drawCircle(
-            brush = Brush.sweepGradient(
-                0.00f to Color(0xFF67E8F9).copy(alpha = 0.24f * wr),
-                (0.18f + prismPhase).coerceIn(0.02f, 0.96f) to Color(0xFFA78BFA).copy(alpha = 0.28f * wr),
-                (0.36f + prismPhase).coerceIn(0.04f, 0.96f) to Color(0xFFF472B6).copy(alpha = 0.26f * wr),
-                (0.54f + prismPhase).coerceIn(0.06f, 0.96f) to Color(0xFFFDE047).copy(alpha = 0.22f * wr),
-                (0.76f + prismPhase).coerceIn(0.08f, 0.96f) to Color(0xFF6EE7B7).copy(alpha = 0.25f * wr),
-                1.00f to Color(0xFF67E8F9).copy(alpha = 0.24f * wr),
-                center = platterCenter,
-            ),
-            radius = platterRadius * 0.985f,
-            center = platterCenter,
-        )
-    }
     drawCircle(
         color = Color.Black.copy(alpha = if (isDark) 0.18f else 0.28f),
         radius = platterRadius * 0.992f,
@@ -491,16 +474,6 @@ half4 main(float2 fragCoord) {
         0.90
     ) * bodyMask;
     float vinylAlpha = mix(lightVinylAlpha, darkVinylAlpha, uIsDark);
-    if (uWhiteRainbow > 0.001 && uIsDark > 0.5) {
-        float ang = atan(p.y, p.x);
-        float phase = ang * 2.0 + r * 5.2 + uLightTilt.x * 2.4 - uLightTilt.y * 1.8;
-        float3 prism = 0.56 + 0.44 * cos(phase + float3(0.0, 2.094, 4.188));
-        float groovePrism = (0.36 + 0.64 * (anisoKey + anisoEnv1 * 0.8 + anisoEnv2 * 0.7)) * grooveZone;
-        float rimPrism = (rimFresnel * 0.55 + rimMask * 0.45);
-        float prismStrength = uWhiteRainbow * (groovePrism * 0.42 + rimPrism * 0.34);
-        vinylCol = mix(vinylCol, clamp(vinylCol * 0.76 + prism * 0.48, 0.0, 1.0), clamp(prismStrength * 1.35, 0.0, 0.72));
-        vinylAlpha = max(vinylAlpha, clamp((groovePrism * 0.24 + rimPrism * 0.28) * uWhiteRainbow * bodyMask, 0.0, 0.82));
-    }
 
     float innerShadow = smoothstep(0.404, 0.412, r) * (1.0 - smoothstep(0.412, 0.424, r));
     vinylCol *= mix(1.0, 1.0 - 0.50 * innerShadow, hasRing);
@@ -764,15 +737,6 @@ half4 main(float2 fragCoord) {
         + colKey * ((spec1 + anisoKey * mix(0.12, 0.18, uIsDark) + rimKey * mix(0.14, 0.18, uIsDark) + labelEdge * mix(0.14, 0.18, uIsDark)) * keyGain)
         + colEnv1 * ((spec2 * mix(1.10, 1.0, uIsDark) + anisoEnv1 * mix(0.28, 0.22, uIsDark) + rimEnv1 * mix(0.28, 0.22, uIsDark)) * envGain)
         + colEnv2 * ((spec3 * mix(1.10, 1.0, uIsDark) + anisoEnv2 * mix(0.24, 0.18, uIsDark) + rimEnv2 * mix(0.24, 0.18, uIsDark)) * envGain);
-    if (uWhiteRainbow > 0.001 && uIsDark > 0.5) {
-        float ang = atan(p.y, p.x);
-        float phase = ang * 2.0 + r * 5.2 + uLightTilt.x * 2.4 - uLightTilt.y * 1.8;
-        float3 prism = 0.58 + 0.42 * cos(phase + float3(0.0, 2.094, 4.188));
-        float groovePrism = (0.38 + 0.62 * (anisoKey + anisoEnv1 * 0.8 + anisoEnv2 * 0.7)) * grooveZone;
-        float rimPrism = (outerBand * 0.50 + rimMask * 0.45);
-        float prismStrength = clamp(uWhiteRainbow * (groovePrism * 0.48 + rimPrism * 0.38), 0.0, 0.72);
-        glassCol = mix(glassCol, clamp(glassCol * 0.78 + prism * 0.46, 0.0, 1.0), prismStrength);
-    }
 
     float innerShadow = smoothstep(0.404, 0.412, r) * (1.0 - smoothstep(0.412, 0.424, r));
     glassCol *= mix(1.0, 1.0 - 0.50 * innerShadow, hasRing);

@@ -1247,7 +1247,6 @@ fun <T : Any> PlatterLayeredOverlayHost(
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val isDesktopHost = LocalPlatformUiActions.current.isDesktop
     val latestOnProgress by rememberUpdatedState(onProgressChanged)
     val latestOnDismiss by rememberUpdatedState(onDismissRequest)
     var hostWidthPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
@@ -1363,25 +1362,12 @@ fun <T : Any> PlatterLayeredOverlayHost(
                     val inv = 1f - p
                     when (style) {
                         PlatterOverlayStyle.CARD_PUSH_RIGHT, PlatterOverlayStyle.CARD_PUSH_LEFT -> {
+                            // Unified lightweight fade + slide on both mobile and desktop (avoids fullscreen clip/shadow FBO jank).
                             val dir = if (style == PlatterOverlayStyle.CARD_PUSH_LEFT) -1f else 1f
-                            if (isDesktopHost) {
-                                // Avoid fullscreen rounded-clip + shadow offscreen FBO on Desktop Skia (massive FPS gain).
-                                translationX = dir * inv * minOf(size.width * 0.14f, 120.dp.toPx())
-                                alpha = p
-                                clip = false
-                                shadowElevation = 0f
-                            } else {
-                                translationX = dir * inv * size.width
-                                val radiusDp = if (p < 0.999f || isDraggingBack) (inv * 28f).coerceAtLeast(if (isDraggingBack) 14f else 0f) else 0f
-                                if (radiusDp > 0.5f) {
-                                    shape = RoundedCornerShape(radiusDp.dp)
-                                    clip = true
-                                    shadowElevation = 22.dp.toPx() * (0.4f + 0.6f * p)
-                                } else {
-                                    clip = false
-                                    shadowElevation = 0f
-                                }
-                            }
+                            translationX = dir * inv * minOf(size.width * 0.14f, 120.dp.toPx())
+                            alpha = p
+                            clip = false
+                            shadowElevation = 0f
                         }
                         PlatterOverlayStyle.ISLAND_RISE -> {
                             alpha = p
@@ -1389,14 +1375,8 @@ fun <T : Any> PlatterLayeredOverlayHost(
                             scaleX = s
                             scaleY = s
                             translationY = inv * risePx
-                            if (!isDesktopHost && p < 0.999f) {
-                                shape = RoundedCornerShape((inv * 28f).dp)
-                                clip = true
-                                shadowElevation = 18.dp.toPx() * p
-                            } else {
-                                clip = false
-                                shadowElevation = 0f
-                            }
+                            clip = false
+                            shadowElevation = 0f
                         }
                     }
                 },

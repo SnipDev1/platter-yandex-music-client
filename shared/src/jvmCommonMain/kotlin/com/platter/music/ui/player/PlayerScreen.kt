@@ -1856,6 +1856,11 @@ private fun PlayerSeekSection(
         contentAlignment = Alignment.Center,
     ) {
         val liveAccentProvider = com.platter.music.ui.theme.LocalPlatterLiveAccentProvider.current
+        val dragAnim by animateFloatAsState(
+            targetValue = if (isDragging) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
+            label = "seekDragAnim",
+        )
         Canvas(modifier = Modifier.fillMaxSize()) {
             val resolvedPosMs = livePositionState.value
             val fraction = when {
@@ -1863,30 +1868,63 @@ private fun PlayerSeekSection(
                 durationMs > 0L -> (resolvedPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 else -> 0f
             }
-            val barH = if (isDragging) 9.dp.toPx() else 6.5.dp.toPx()
+            val d = dragAnim
+            val barH = (6.5.dp.toPx() + 3.dp.toPx() * d)
             val yTop = (size.height - barH) * 0.5f
             val corner = CornerRadius(barH * 0.5f, barH * 0.5f)
             val fillW = (size.width * fraction).coerceIn(0f, size.width)
             val live = liveAccentProvider?.invoke()
-            val trackBgColor = if (live != null) {
-                androidx.compose.ui.graphics.lerp(Color(0xFF14161A), Color(0xFFF6F7FA), live.darkMix)
-            } else {
-                colorScheme.onSurface
-            }
             val barPrimary = live?.primary ?: colorScheme.primary
+            val rimStrokePx = 0.8.dp.toPx()
 
+            // Frosted translucent pill track + crisp specular glass rim
             drawRoundRect(
-                color = trackBgColor.copy(alpha = 0.20f),
+                color = Color.White.copy(alpha = 0.12f + 0.05f * d),
                 topLeft = Offset(0f, yTop),
                 size = Size(size.width, barH),
                 cornerRadius = corner,
             )
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.16f + 0.08f * d),
+                topLeft = Offset(rimStrokePx * 0.5f, yTop + rimStrokePx * 0.5f),
+                size = Size((size.width - rimStrokePx).coerceAtLeast(0f), (barH - rimStrokePx).coerceAtLeast(0f)),
+                cornerRadius = corner,
+                style = Stroke(width = rimStrokePx),
+            )
             if (fillW > 0f) {
+                val fillHighlight = androidx.compose.ui.graphics.lerp(barPrimary, Color.White, 0.26f)
                 drawRoundRect(
-                    color = barPrimary,
+                    brush = Brush.horizontalGradient(
+                        0f to barPrimary.copy(alpha = 0.72f),
+                        1f to fillHighlight.copy(alpha = 0.90f),
+                        startX = 0f,
+                        endX = fillW.coerceAtLeast(1f),
+                    ),
                     topLeft = Offset(0f, yTop),
                     size = Size(fillW, barH),
                     cornerRadius = corner,
+                )
+            }
+            // Translucent frosted glass thumb that reveals and expands smoothly while dragging
+            if (d > 0.02f) {
+                val cx = fillW.coerceIn(barH * 0.5f, (size.width - barH * 0.5f).coerceAtLeast(barH * 0.5f))
+                val cy = size.height * 0.5f
+                val thumbR = (5.dp.toPx() + 3.dp.toPx() * d)
+                drawCircle(
+                    color = barPrimary.copy(alpha = 0.28f * d),
+                    radius = thumbR * 1.65f,
+                    center = Offset(cx, cy),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.34f * d),
+                    radius = thumbR,
+                    center = Offset(cx, cy),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.78f * d),
+                    radius = thumbR,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.2.dp.toPx()),
                 )
             }
         }

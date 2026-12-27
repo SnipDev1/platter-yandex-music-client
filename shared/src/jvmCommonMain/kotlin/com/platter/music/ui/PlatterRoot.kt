@@ -424,6 +424,8 @@ fun PlatterRoot(
     val rztRevealState = remember { mutableFloatStateOf(0f) }
     val recapRevealState = remember { mutableFloatStateOf(0f) }
     val holidayRecapRevealState = remember { mutableFloatStateOf(0f) }
+    val socialRevealState = remember { mutableFloatStateOf(0f) }
+    var pagerScrollJob by remember { mutableStateOf<Job?>(null) }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var draggedEnqueueRootPos by remember { mutableStateOf(Offset.Zero) }
     val miniPlayerBoundsRef = remember { RootValueRef<Rect?>(null) }
@@ -1814,11 +1816,15 @@ fun PlatterRoot(
     )
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = showQueueSheet && playerState.activeCrate != null
-    val showFloatingMiniPlayer = (isCollectionTabActive || isSearchScreenVisible) &&
+    val isCollectionSettled = isCollectionTabActive &&
+        !pagerState.isScrollInProgress &&
+        kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.02f
+    val showFloatingMiniPlayer = (isCollectionSettled || isSearchScreenVisible) &&
         !showRecap &&
         !showHolidayRecap &&
         activeRztTrack == null &&
         !showSettings &&
+        !showListeningRoom &&
         playerState.currentTrack != null
     LaunchedEffect(showFloatingMiniPlayer, pagerState.currentPage, isSearchScreenVisible, playerState.queue.size) {
         if (!showFloatingMiniPlayer || (pagerState.currentPage == PlatterTab.PLAYER.ordinal && !isSearchScreenVisible) || playerState.queue.isEmpty()) {
@@ -3220,6 +3226,7 @@ fun PlatterRoot(
                 recapRevealState.floatValue >= 0.999f ||
                 holidayRecapRevealState.floatValue >= 0.999f ||
                 rztRevealState.floatValue >= 0.999f ||
+                socialRevealState.floatValue >= 0.999f ||
                 effectiveSearchReveal >= 0.999f
             val visibleAmbientUrls = remember(curAmbientUrl, prevAmbientUrl, nextAmbientUrl) {
                 listOfNotNull(curAmbientUrl, prevAmbientUrl, nextAmbientUrl).distinct()
@@ -3723,12 +3730,16 @@ fun PlatterRoot(
                             controlsLocked = playbackLocked,
                             hapticsEnabled = settings.hapticsEnabled,
                             onSelectTab = { index ->
-                                if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal) {
+                                val settledOnPlayer = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
+                                    kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
+                                val settledOnCollection = pagerState.currentPage == PlatterTab.COLLECTION.ordinal &&
+                                    kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
+                                if (index == PlatterTab.PLAYER.ordinal && settledOnPlayer) {
                                     when {
                                         showSearch -> showSearch = false
                                         openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
                                     }
-                                } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
+                                } else if (index == PlatterTab.COLLECTION.ordinal && settledOnCollection) {
                                     when {
                                         activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
                                         openedCrate != null -> openedCrate = null
@@ -3737,7 +3748,8 @@ fun PlatterRoot(
                                     }
                                 } else {
                                     showSearch = false
-                                    scope.launch {
+                                    pagerScrollJob?.cancel()
+                                    pagerScrollJob = scope.launch {
                                         pagerState.animateScrollToPage(
                                             index,
                                             animationSpec = PlatterMotion.PagerSnapSpring,
@@ -3921,12 +3933,16 @@ fun PlatterRoot(
 
         if (isDesktopShell && !showSettings && !showRecap && !showHolidayRecap && activeRztTrack == null) {
             val handleSelectTab: (Int) -> Unit = { index ->
-                if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal) {
+                val settledOnPlayer = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
+                    kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
+                val settledOnCollection = pagerState.currentPage == PlatterTab.COLLECTION.ordinal &&
+                    kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
+                if (index == PlatterTab.PLAYER.ordinal && settledOnPlayer) {
                     when {
                         showSearch -> showSearch = false
                         openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
                     }
-                } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
+                } else if (index == PlatterTab.COLLECTION.ordinal && settledOnCollection) {
                     when {
                         activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
                         openedCrate != null -> openedCrate = null
@@ -3936,7 +3952,8 @@ fun PlatterRoot(
                 } else {
                     showSearch = false
                     if (index != PlatterTab.PLAYER.ordinal) showQueueSheet = false
-                    scope.launch {
+                    pagerScrollJob?.cancel()
+                    pagerScrollJob = scope.launch {
                         pagerState.animateScrollToPage(
                             index,
                             animationSpec = PlatterMotion.PagerSnapSpring,
@@ -4100,12 +4117,16 @@ fun PlatterRoot(
                     }
                 },
                 onSelectTab = { index ->
-                    if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal) {
+                    val settledOnPlayer = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
+                        kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
+                    val settledOnCollection = pagerState.currentPage == PlatterTab.COLLECTION.ordinal &&
+                        kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.01f
+                    if (index == PlatterTab.PLAYER.ordinal && settledOnPlayer) {
                         when {
                             showSearch -> showSearch = false
                             openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
                         }
-                    } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
+                    } else if (index == PlatterTab.COLLECTION.ordinal && settledOnCollection) {
                         when {
                             activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
                             openedCrate != null -> openedCrate = null
@@ -4117,7 +4138,8 @@ fun PlatterRoot(
                         if (index != PlatterTab.PLAYER.ordinal) {
                             showQueueSheet = false
                         }
-                        scope.launch {
+                        pagerScrollJob?.cancel()
+                        pagerScrollJob = scope.launch {
                             pagerState.animateScrollToPage(
                                 index,
                                 animationSpec = PlatterMotion.PagerSnapSpring,
@@ -4322,49 +4344,70 @@ fun PlatterRoot(
             },
         )
 
-        if (showListeningRoom) {
-            PlatterSocialHubHost(
-                app = app,
-                friendsState = friendsState,
-                roomState = roomState,
-                playerState = playerState,
-                crates = crates,
-                accountUid = settings.accountInfo?.uid,
-                avatarUrl = settings.accountInfo?.avatarUrl,
-                initialTab = socialHubInitialTab,
-                initialRoute = socialInitialRoute,
-                routeEpoch = socialRouteEpoch,
-                prefilledFriendCode = friendPrefillCode,
-                prefilledRoomJoinCode = roomPrefillCode,
-                glassTint = navGlassTint,
-                snackbarHostState = snackbarHostState,
-                onPlayFriendTracks = { track, list, title -> playFriendTracks(track, list, title) },
-                onOpenArtist = ::openArtist,
-                onOpenCrate = ::openCrate,
-                onOpenAlbumById = ::openAlbumById,
-                onOpenTrackComments = { tr -> commentsSheetTrack = tr },
-                hapticsEnabled = settings.hapticsEnabled,
-                onLongPressTrack = ::handleLongPressTrack,
-                onDragTracksToQueueStart = handleDragTracksToQueueStart,
-                onDragTracksToQueueMove = handleDragTracksToQueueMove,
-                onDragTracksToQueueEnd = handleDragTracksToQueueEnd,
-                onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
-                onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) } },
-                onSettledChanged = { settled ->
-                    if (settled && !socialDrawerSettled) {
-                        contentBackdrop.lastRecordNanos = 0L
-                    }
-                    socialDrawerSettled = settled
-                },
-                onDismiss = {
-                    socialDrawerSettled = false
-                    showListeningRoom = false
-                    socialInitialRoute = SocialDrawerRoute.Home
-                    app.friendsController.closeChat()
-                    roomPrefillCode = null
-                    friendPrefillCode = null
-                },
-            )
+        PlatterLayeredOverlayHost(
+            target = if (showListeningRoom) Unit else null,
+            style = PlatterOverlayStyle.CARD_PUSH_LEFT,
+            swipeToDismiss = false,
+            dimBehind = false,
+            onProgressChanged = { socialRevealState.floatValue = it },
+            onDismissRequest = {
+                socialDrawerSettled = false
+                showListeningRoom = false
+                socialInitialRoute = SocialDrawerRoute.Home
+                app.friendsController.closeChat()
+                roomPrefillCode = null
+                friendPrefillCode = null
+            },
+            modifier = Modifier.fillMaxSize().zIndex(27f),
+        ) { _, triggerDismiss ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colorScheme.background)
+                        .drawBehind {
+                            if (bgBackdrop.isReady) {
+                                drawLayer(bgBackdrop.layer)
+                            }
+                        }
+                        .background(Color.Black.copy(alpha = 0.24f)),
+                )
+                PlatterSocialHubHost(
+                    app = app,
+                    friendsState = friendsState,
+                    roomState = roomState,
+                    playerState = playerState,
+                    crates = crates,
+                    accountUid = settings.accountInfo?.uid,
+                    avatarUrl = settings.accountInfo?.avatarUrl,
+                    initialTab = socialHubInitialTab,
+                    initialRoute = socialInitialRoute,
+                    routeEpoch = socialRouteEpoch,
+                    prefilledFriendCode = friendPrefillCode,
+                    prefilledRoomJoinCode = roomPrefillCode,
+                    glassTint = navGlassTint,
+                    snackbarHostState = snackbarHostState,
+                    onPlayFriendTracks = { track, list, title -> playFriendTracks(track, list, title) },
+                    onOpenArtist = ::openArtist,
+                    onOpenCrate = ::openCrate,
+                    onOpenAlbumById = ::openAlbumById,
+                    onOpenTrackComments = { tr -> commentsSheetTrack = tr },
+                    hapticsEnabled = settings.hapticsEnabled,
+                    onLongPressTrack = ::handleLongPressTrack,
+                    onDragTracksToQueueStart = handleDragTracksToQueueStart,
+                    onDragTracksToQueueMove = handleDragTracksToQueueMove,
+                    onDragTracksToQueueEnd = handleDragTracksToQueueEnd,
+                    onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
+                    onNavigateToPlayer = { scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) } },
+                    onSettledChanged = { settled ->
+                        if (settled && !socialDrawerSettled) {
+                            contentBackdrop.lastRecordNanos = 0L
+                        }
+                        socialDrawerSettled = settled
+                    },
+                    onDismiss = triggerDismiss,
+                )
+            }
         }
 
         PlatterHolidayBlizzardGate(

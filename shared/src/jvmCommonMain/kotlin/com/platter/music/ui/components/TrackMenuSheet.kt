@@ -16,6 +16,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -89,7 +91,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1683,18 +1687,24 @@ internal fun TrackLyricsModal(
                         modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(swipeState.handleDragModifier)
-                                .padding(top = 12.dp, bottom = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            SheetHandleOrDesktopClose(
-                                onDismiss = { triggerDismiss() },
-                                handleColor = colorScheme.outline.copy(alpha = 0.72f),
-                                handleWidth = 40.dp,
-                            )
+                        if (!uiActions.isDesktop) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(swipeState.handleDragModifier)
+                                    .padding(top = 12.dp, bottom = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(40.dp)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.outline.copy(alpha = 0.72f)),
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.height(6.dp))
                         }
 
                         Row(
@@ -1824,11 +1834,37 @@ internal fun TrackLyricsModal(
                             )
                         }
 
+                        val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+                        var selectionResetKey by remember(track.id, lyricsResult) { mutableIntStateOf(0) }
+                        val clearSelectionOnTapModifier = Modifier.pointerInput(track.id, lyricsResult) {
+                            val slop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial,
+                                )
+                                var moved = false
+                                var upTime = down.uptimeMillis
+                                while (true) {
+                                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    upTime = change.uptimeMillis
+                                    if (!change.pressed) break
+                                    val dist = kotlin.math.hypot(change.position.x - down.position.x, change.position.y - down.position.y)
+                                    if (dist > slop) moved = true
+                                }
+                                if (!moved && (upTime - down.uptimeMillis) < 300L) {
+                                    focusManager.clearFocus(force = true)
+                                    selectionResetKey++
+                                }
+                            }
+                        }
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
+                                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
+                                .then(clearSelectionOnTapModifier),
                             shape = RoundedCornerShape(20.dp),
                             color = cardFill,
                             border = cardBorder,
@@ -1844,6 +1880,7 @@ internal fun TrackLyricsModal(
                                     }
                                 }
                                 lyricsResult is LyricsResult.Synced -> {
+                                    key(selectionResetKey) {
                                     SelectionContainer {
                                         Column(
                                             modifier = Modifier
@@ -1878,8 +1915,10 @@ internal fun TrackLyricsModal(
                                             }
                                         }
                                     }
+                                    }
                                 }
                                 lyricsResult is LyricsResult.Plain -> {
+                                    key(selectionResetKey) {
                                     SelectionContainer {
                                         Column(
                                             modifier = Modifier
@@ -1894,6 +1933,7 @@ internal fun TrackLyricsModal(
                                                 color = colorScheme.onSurface.copy(alpha = 0.94f),
                                             )
                                         }
+                                    }
                                     }
                                 }
                                 else -> {

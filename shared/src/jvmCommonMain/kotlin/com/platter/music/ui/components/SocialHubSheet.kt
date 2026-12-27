@@ -376,10 +376,7 @@ fun SocialHubSheet(
     val closeDrawer: () -> Unit = {
         if (!isClosing) {
             isClosing = true
-            scope.launch {
-                openAnim.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
-                onDismiss()
-            }
+            onDismiss()
         }
     }
 
@@ -403,27 +400,21 @@ fun SocialHubSheet(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                val scrimFraction = (openAnim.value * (1f - dragFraction)).coerceIn(0f, 1f)
-                drawRect(baseScrimColor.copy(alpha = 0.50f * scrimFraction))
-            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = closeDrawer,
+                onClick = {},
             ),
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.TopCenter,
     ) {
-        val drawerMaxWidth = (maxWidth * 0.90f).coerceAtMost(420.dp)
         val translationXProvider: () -> Float = {
-            -(1f - openAnim.value.coerceIn(0f, 1f)) * panelWidthPx + dragOffsetX.coerceAtMost(0f)
+            dragOffsetX.coerceAtMost(0f)
         }
 
         Box(
             modifier = Modifier
-                .width(drawerMaxWidth)
-                .fillMaxHeight()
+                .fillMaxSize()
+                .widthIn(max = 860.dp)
                 .onSizeChanged { if (it.width > 0) panelWidthPx = it.width.toFloat() }
                 .then(
                     if (currentRoute == SocialDrawerRoute.Home) {
@@ -460,30 +451,6 @@ fun SocialHubSheet(
                 )
                 .graphicsLayer {
                     translationX = translationXProvider()
-                    alpha = (openAnim.value * 4f).coerceIn(0f, 1f)
-                }
-                .liquidGlass(
-                    cornerRadius = 28.dp,
-                    isDark = deckColors.isDark,
-                    tint = effectiveTint,
-                    strong = true,
-                    useContentBackdrop = true,
-                    blurRadius = 14.dp,
-                    refractionThickness = 18.dp,
-                    dispersion = 4.2f,
-                    glareFactor = 0.16f,
-                    fresnelFactor = 0.08f,
-                    shapeOverride = drawerShape,
-                    translationOffsetProvider = { Offset(translationXProvider(), 0f) },
-                    restingRootPositionProvider = { Offset.Zero },
-                    backdropMinIntervalMs = if (drawerSettled) 64L else 32L,
-                )
-                .drawBehind {
-                    val dragFraction = (-dragOffsetX / panelWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val extraAlpha = openAnim.value.coerceIn(0f, 1f) * (1f - dragFraction) * 0.13f
-                    if (extraAlpha > 0.002f) {
-                        drawRect(extraFrostColor.copy(alpha = extraAlpha))
-                    }
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },

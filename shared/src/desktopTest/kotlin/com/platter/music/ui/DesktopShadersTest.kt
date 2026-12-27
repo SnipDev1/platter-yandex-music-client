@@ -184,8 +184,8 @@ class DesktopShadersTest {
                     Triple(0.92f, 0.92f, 0.92f),
                     whiteRainbow = 1f,
                 )
-                assertNotEquals(
-                    "White-cover iridescence factor should enhance rainbow sheen on pure white covers",
+                assertEquals(
+                    "White-cover rainbow sheen should be disabled on white covers",
                     rfWhiteOffPx,
                     rfWhiteRainbowPx,
                 )

@@ -652,10 +652,15 @@ internal fun PortraitBottomNavIsland(
                             dispersion = 4.4f,
                             shapeOverride = CircleShape,
                             backdropMinIntervalMs = 56L,
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
                         ),
                 ) {
                     val tabCount = PlatterTab.entries.size
-                    val tabWidth = 48.dp
+                    val tabWidth = 58.dp
                     val indicatorAlphaState = animateFloatAsState(
                         targetValue = if (isSearchActive) 0f else 1f,
                         animationSpec = tween(200),
