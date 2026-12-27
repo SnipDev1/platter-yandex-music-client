@@ -1212,6 +1212,9 @@ enum class PlatterOverlayStyle {
     /** Horizontal card push from right with swipe-right dismiss & rounded leading edge. */
     CARD_PUSH_RIGHT,
 
+    /** Horizontal card push from left with swipe-left dismiss & rounded trailing edge. */
+    CARD_PUSH_LEFT,
+
     /** Island-like vertical scale/rise reveal modeled on PlayerQueueIsland. */
     ISLAND_RISE,
 }
@@ -1224,7 +1227,7 @@ enum class PlatterOverlayStyle {
 fun <T : Any> PlatterLayeredOverlayHost(
     target: T?,
     style: PlatterOverlayStyle = PlatterOverlayStyle.CARD_PUSH_RIGHT,
-    swipeToDismiss: Boolean = style == PlatterOverlayStyle.CARD_PUSH_RIGHT,
+    swipeToDismiss: Boolean = style == PlatterOverlayStyle.CARD_PUSH_RIGHT || style == PlatterOverlayStyle.CARD_PUSH_LEFT,
     dimBehind: Boolean = true,
     onProgressChanged: (Float) -> Unit = {},
     onDismissRequest: (() -> Unit)? = null,
@@ -1268,17 +1271,22 @@ fun <T : Any> PlatterLayeredOverlayHost(
         latestOnDismiss?.invoke()
     }
 
+    val swipeLeft = style == PlatterOverlayStyle.CARD_PUSH_LEFT
     val swipeModifier = if (swipeToDismiss && onDismissRequest != null) {
-        Modifier.pointerInput(dismissThresholdPx, edgeGrabPx) {
+        Modifier.pointerInput(dismissThresholdPx, edgeGrabPx, swipeLeft) {
             val slop = viewConfiguration.touchSlop * 1.2f
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val fromLeftEdge = down.position.x <= edgeGrabPx
+                val fromEdge = if (swipeLeft) {
+                    down.position.x >= hostWidthPx - edgeGrabPx
+                } else {
+                    down.position.x <= edgeGrabPx
+                }
                 var dragging = false
                 val vel = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                 while (true) {
                     val event = awaitPointerEvent(
-                        if (fromLeftEdge) PointerEventPass.Initial else PointerEventPass.Main,
+                        if (fromEdge) PointerEventPass.Initial else PointerEventPass.Main,
                     )
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     vel.addPosition(change.uptimeMillis, change.position)
@@ -1287,7 +1295,8 @@ fun <T : Any> PlatterLayeredOverlayHost(
                             isDraggingBack = false
                             val vx = vel.calculateVelocity().x
                             val p = progress.value
-                            if (p < 0.72f || (vx > 520f && p < 0.94f)) {
+                            val dismissVelocity = if (swipeLeft) vx < -520f else vx > 520f
+                            if (p < 0.72f || (dismissVelocity && p < 0.94f)) {
                                 latestOnDismiss?.invoke()
                             } else {
                                 scope.launch { progress.animateTo(1f, PlatterMotion.OpenSpring) }
@@ -1298,9 +1307,10 @@ fun <T : Any> PlatterLayeredOverlayHost(
                     val dx = change.position.x - down.position.x
                     val dy = change.position.y - down.position.y
                     if (!dragging) {
-                        if (!fromLeftEdge && change.isConsumed) break
+                        if (!fromEdge && change.isConsumed) break
                         if (abs(dy) > slop && abs(dy) > abs(dx)) break
-                        if (dx > slop && dx > abs(dy) * 1.25f) {
+                        val triggered = if (swipeLeft) dx < -slop && -dx > abs(dy) * 1.25f else dx > slop && dx > abs(dy) * 1.25f
+                        if (triggered) {
                             dragging = true
                             isDraggingBack = true
                             change.consume()
@@ -1308,7 +1318,8 @@ fun <T : Any> PlatterLayeredOverlayHost(
                     } else {
                         change.consume()
                         val w = hostWidthPx.coerceAtLeast(1f)
-                        val next = (1f - (dx / w)).coerceIn(0f, 1f)
+                        val dragFrac = if (swipeLeft) -dx / w else dx / w
+                        val next = (1f - dragFrac).coerceIn(0f, 1f)
                         scope.launch { progress.snapTo(next) }
                     }
                 }
@@ -1341,8 +1352,8 @@ fun <T : Any> PlatterLayeredOverlayHost(
                     val p = progress.value.coerceIn(0f, 1f)
                     val inv = 1f - p
                     when (style) {
-                        PlatterOverlayStyle.CARD_PUSH_RIGHT -> {
-                            translationX = inv * size.width
+                        PlatterOverlayStyle.CARD_PUSH_RIGHT, PlatterOverlayStyle.CARD_PUSH_LEFT -> {
+                            translationX = if (style == PlatterOverlayStyle.CARD_PUSH_LEFT) -inv * size.width else inv * size.width
                             val radiusDp = if (p < 0.999f || isDraggingBack) (inv * 28f).coerceAtLeast(if (isDraggingBack) 14f else 0f) else 0f
                             if (radiusDp > 0.5f) {
                                 shape = RoundedCornerShape(radiusDp.dp)

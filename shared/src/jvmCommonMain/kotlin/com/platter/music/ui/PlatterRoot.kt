@@ -1801,23 +1801,27 @@ fun PlatterRoot(
         !showRecap &&
         !showHolidayRecap &&
         activeRztTrack == null
+    val overlaysClearForSearch = !showSettings &&
+        !showRecap &&
+        !showHolidayRecap &&
+        activeRztTrack == null
     val isSearchScreenVisible = resolveIsSearchScreenVisible(
         showSearch = showSearch,
-        isCollectionTabActive = isCollectionTabActive,
+        isCollectionTabActive = overlaysClearForSearch,
         openedArtistId = openedArtistId,
-        openedCrate = if (openedCrateHostPage == PlatterTab.COLLECTION.ordinal) openedCrate else null,
+        openedCrate = openedCrate,
         activeAllAlbumsRequest = activeAllAlbumsRequest,
     )
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = showQueueSheet && playerState.activeCrate != null
-    val showFloatingMiniPlayer = isCollectionTabActive &&
+    val showFloatingMiniPlayer = (isCollectionTabActive || isSearchScreenVisible) &&
         !showRecap &&
         !showHolidayRecap &&
         activeRztTrack == null &&
         !showSettings &&
         playerState.currentTrack != null
-    LaunchedEffect(showFloatingMiniPlayer, pagerState.currentPage, playerState.queue.size) {
-        if (!showFloatingMiniPlayer || pagerState.currentPage == PlatterTab.PLAYER.ordinal || playerState.queue.isEmpty()) {
+    LaunchedEffect(showFloatingMiniPlayer, pagerState.currentPage, isSearchScreenVisible, playerState.queue.size) {
+        if (!showFloatingMiniPlayer || (pagerState.currentPage == PlatterTab.PLAYER.ordinal && !isSearchScreenVisible) || playerState.queue.isEmpty()) {
             isMiniQueueExpanded = false
         }
     }
@@ -2040,7 +2044,6 @@ fun PlatterRoot(
                                 artistStack = emptyList()
                                 activeAllAlbumsRequest = null
                                 showSearch = true
-                                pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                             }
                             DesktopShortcutAction.TAB_PLAYER -> {
                                 pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
@@ -2485,7 +2488,6 @@ fun PlatterRoot(
                                         artistStack = emptyList()
                                         activeAllAlbumsRequest = null
                                         showSearch = true
-                                        scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                                     },
                                     audioEnergyProvider = energyProvider,
                                     beatPulseProvider = beatProvider,
@@ -2736,7 +2738,7 @@ fun PlatterRoot(
                             }
 
                             PlatterTab.COLLECTION -> {
-                            val collectionRootOccluded = searchRevealState.floatValue >= 0.999f || artistRevealState.floatValue >= 0.999f
+                            val collectionRootOccluded = artistRevealState.floatValue >= 0.999f
                             Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(
                                 LocalPlatterAnimationsActive provides (parentAnimationsActive && isPageVisible && !collectionRootOccluded),
@@ -2750,7 +2752,7 @@ fun PlatterRoot(
                                 } else {
                                     Modifier.fillMaxSize()
                                 }).graphicsLayer {
-                                    val topProgress = maxOf(searchRevealState.floatValue, artistRevealState.floatValue)
+                                    val topProgress = artistRevealState.floatValue
                                     if (topProgress > 0.001f) {
                                         val s = 1f - 0.055f * topProgress
                                         scaleX = s
@@ -2902,103 +2904,6 @@ fun PlatterRoot(
                             )
                             }
                             }
-                            val searchOccludedByArtist = artistRevealState.floatValue >= 0.999f
-                            PlatformBackHandler(enabled = showSearch && isCollectionTabActive && !searchOccludedByArtist) { showSearch = false }
-                            PlatterLayeredOverlayHost(
-                                target = if (showSearch) Unit else null,
-                                style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
-                                swipeToDismiss = !searchOccludedByArtist,
-                                onProgressChanged = { searchRevealState.floatValue = it },
-                                onDismissRequest = { showSearch = false },
-                                modifier = Modifier.fillMaxSize().zIndex(8f),
-                            ) { _, triggerDismiss ->
-                                Box(
-                                    modifier = (if (searchOccludedByArtist) {
-                                        Modifier
-                                            .fillMaxSize()
-                                            .drawWithContent {}
-                                            .clearAndSetSemantics { invisibleToUser() }
-                                    } else {
-                                        Modifier.fillMaxSize()
-                                    })
-                                        .graphicsLayer {
-                                            val p = artistRevealState.floatValue
-                                            if (p > 0.001f) {
-                                                val s = 1f - 0.05f * p
-                                                scaleX = s
-                                                scaleY = s
-                                                translationX = -size.width * 0.12f * p
-                                            }
-                                        }
-                                        .clickable(
-                                            enabled = !searchOccludedByArtist,
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = {},
-                                        ),
-                                ) {
-                                    SearchScreen(
-                                        results = searchResults,
-                                        isSearching = isSearching,
-                                        likedTrackIds = likedTrackIds,
-                                        likedAlbumIds = likedAlbumIds,
-                                        personalTopTrackIds = personalTopTrackIds,
-                                        playStatsPeriod = playStatsPeriod,
-                                        listeningStats = listeningStats,
-                                        hapticsEnabled = settings.hapticsEnabled,
-                                        audioEnergyProvider = energyProvider,
-                                        onCyclePlayStatsPeriod = cycleStatsPeriod,
-                                        onOpenTrackStats = { statsTrack = it },
-                                        onClose = triggerDismiss,
-                                        onSearch = { q, type ->
-                                            searchJob?.cancel()
-                                            var job: Job? = null
-                                            job = scope.launch {
-                                                isSearching = true
-                                                try {
-                                                    runUiCatching { app.repository.search(q, type) }
-                                                        .onSuccess { if (searchJob === job) searchResults = it }
-                                                        .onFailure { err ->
-                                                            if (searchJob === job) {
-                                                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.searchFailedMsg)
-                                                            }
-                                                        }
-                                                } finally {
-                                                    if (searchJob === job) {
-                                                        isSearching = false
-                                                    }
-                                                }
-                                            }
-                                            searchJob = job
-                                        },
-                                        onPlayTrack = { track, all ->
-                                            val idx = all.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                            val searchCrate = Crate(
-                                                id = "crate_search",
-                                                type = CrateType.SEARCH,
-                                                title = strings.crateTypeLabel(CrateType.SEARCH),
-                                                trackCount = all.size,
-                                            )
-                                            app.playbackController.playCrate(searchCrate, all, idx)
-                                        },
-                                        onOpenCrate = ::openCrate,
-                                        onOpenArtist = ::openArtist,
-                                        onStartWaveByTrack = { track ->
-                                            app.playbackController.playWave(
-                                                seeds = listOf("track:${track.id}"),
-                                                title = "${strings.vibeWavePrefix}${track.title}",
-                                            )
-                                        },
-                                        onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
-                                        onLongPressTrack = ::handleLongPressTrack,
-                                        onDragTracksToQueueStart = if (!editQueueLocked) handleDragTracksToQueueStart else null,
-                                        onDragTracksToQueueMove = if (!editQueueLocked) handleDragTracksToQueueMove else null,
-                                        onDragTracksToQueueEnd = if (!editQueueLocked) handleDragTracksToQueueEnd else null,
-                                        onDragTracksToQueueCancel = if (!editQueueLocked) handleDragTracksToQueueCancel else null,
-                                        bottomContentPadding = scrollBottomClearance,
-                                    )
-                                }
-                            }
                             PlatterLayeredOverlayHost(
                                 target = openedArtistId?.let { it to openedArtistName },
                                 style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
@@ -3017,6 +2922,17 @@ fun PlatterRoot(
                                                 onClick = {},
                                             ),
                                     ) {
+                                        Spacer(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(colorScheme.background)
+                                                .drawBehind {
+                                                    if (bgBackdrop.isReady) {
+                                                        drawLayer(bgBackdrop.layer)
+                                                    }
+                                                }
+                                                .background(Color.Black.copy(alpha = 0.22f)),
+                                        )
                                         ArtistScreen(
                                             artistName = activeArtistName,
                                             pageData = artistPageData,
@@ -3298,10 +3214,13 @@ fun PlatterRoot(
                     },
                 ),
         ) {
+            val searchCoveredBySubpage = openedArtistId != null || openedCrate != null || activeAllAlbumsRequest != null
+            val effectiveSearchReveal = if (searchCoveredBySubpage) 0f else searchRevealState.floatValue
             val mainAreaOccluded = settingsRevealState.floatValue >= 0.999f ||
                 recapRevealState.floatValue >= 0.999f ||
                 holidayRecapRevealState.floatValue >= 0.999f ||
-                rztRevealState.floatValue >= 0.999f
+                rztRevealState.floatValue >= 0.999f ||
+                effectiveSearchReveal >= 0.999f
             val visibleAmbientUrls = remember(curAmbientUrl, prevAmbientUrl, nextAmbientUrl) {
                 listOfNotNull(curAmbientUrl, prevAmbientUrl, nextAmbientUrl).distinct()
             }
@@ -3479,10 +3398,10 @@ fun PlatterRoot(
                                                 scaleX = 1.18f
                                                 scaleY = 1.18f
                                                 val overlayShift = (
-                                                    searchRevealState.floatValue * 0.045f +
-                                                        artistRevealState.floatValue * 0.045f +
+                                                    effectiveSearchReveal * 0.045f +
+                                                        artistRevealState.floatValue * 0.045f -
                                                         settingsRevealState.floatValue * 0.045f
-                                                    ).coerceAtMost(0.065f)
+                                                    ).coerceIn(-0.065f, 0.065f)
                                                 translationX = -size.width * overlayShift
                                                 val darkMix = stableLiveAccentProvider().darkMix
                                                 val base = (0.42f + (0.44f - 0.42f) * darkMix) * bgIntensityState.value
@@ -3766,16 +3685,16 @@ fun PlatterRoot(
                 } else {
                     Modifier.fillMaxSize()
                 }).graphicsLayer {
-                    val pushP = maxOf(settingsRevealState.floatValue, rztRevealState.floatValue)
+                    val settingsP = settingsRevealState.floatValue
+                    val rztP = rztRevealState.floatValue
+                    val searchP = effectiveSearchReveal
                     val riseP = maxOf(recapRevealState.floatValue, holidayRecapRevealState.floatValue)
-                    val depthP = maxOf(pushP, riseP)
+                    val depthP = maxOf(settingsP, rztP, searchP, riseP)
                     if (depthP > 0.001f) {
                         val s = 1f - 0.05f * depthP
                         scaleX = s
                         scaleY = s
-                        if (pushP > 0.001f) {
-                            translationX = -size.width * 0.10f * pushP
-                        }
+                        translationX = size.width * (0.10f * settingsP - 0.10f * maxOf(rztP, searchP))
                     }
                 },
             ) {
@@ -3800,8 +3719,11 @@ fun PlatterRoot(
                             controlsLocked = playbackLocked,
                             hapticsEnabled = settings.hapticsEnabled,
                             onSelectTab = { index ->
-                                if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal && openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal) {
-                                    openedCrate = null
+                                if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal) {
+                                    when {
+                                        showSearch -> showSearch = false
+                                        openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
+                                    }
                                 } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
                                     when {
                                         activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
@@ -3810,6 +3732,7 @@ fun PlatterRoot(
                                         showSearch -> showSearch = false
                                     }
                                 } else {
+                                    showSearch = false
                                     scope.launch {
                                         pagerState.animateScrollToPage(
                                             index,
@@ -3841,10 +3764,111 @@ fun PlatterRoot(
                 }
             }
 
-            // Fullscreen Settings Page overlay opened from Collection
+            // Hoisted Search overlay opens directly right-to-left over Player or Collection with a blurred ambient backdrop.
+            val searchBackEnabled = showSearch && !searchCoveredBySubpage && overlaysClearForSearch
+            PlatformBackHandler(enabled = searchBackEnabled) { showSearch = false }
+            PlatterLayeredOverlayHost(
+                target = if (showSearch) Unit else null,
+                style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
+                swipeToDismiss = searchBackEnabled,
+                dimBehind = !searchCoveredBySubpage,
+                onProgressChanged = { searchRevealState.floatValue = it },
+                onDismissRequest = { showSearch = false },
+                modifier = Modifier.fillMaxSize().zIndex(24f),
+            ) { _, triggerDismiss ->
+                Box(
+                    modifier = (if (searchCoveredBySubpage) {
+                        Modifier
+                            .fillMaxSize()
+                            .drawWithContent {}
+                            .clearAndSetSemantics { invisibleToUser() }
+                    } else {
+                        Modifier.fillMaxSize()
+                    }).clickable(
+                        enabled = !searchCoveredBySubpage,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                ) {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(colorScheme.background)
+                            .drawBehind {
+                                if (bgBackdrop.isReady) {
+                                    drawLayer(bgBackdrop.layer)
+                                }
+                            }
+                            .background(Color.Black.copy(alpha = 0.24f)),
+                    )
+                    SearchScreen(
+                        results = searchResults,
+                        isSearching = isSearching,
+                        likedTrackIds = likedTrackIds,
+                        likedAlbumIds = likedAlbumIds,
+                        personalTopTrackIds = personalTopTrackIds,
+                        playStatsPeriod = playStatsPeriod,
+                        listeningStats = listeningStats,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        audioEnergyProvider = energyProvider,
+                        onCyclePlayStatsPeriod = cycleStatsPeriod,
+                        onOpenTrackStats = { statsTrack = it },
+                        onClose = triggerDismiss,
+                        onSearch = { q, type ->
+                            searchJob?.cancel()
+                            var job: Job? = null
+                            job = scope.launch {
+                                isSearching = true
+                                try {
+                                    runUiCatching { app.repository.search(q, type) }
+                                        .onSuccess { if (searchJob === job) searchResults = it }
+                                        .onFailure { err ->
+                                            if (searchJob === job) {
+                                                snackbarHostState.showSnackbar(err.localizedMessage ?: strings.searchFailedMsg)
+                                            }
+                                        }
+                                } finally {
+                                    if (searchJob === job) {
+                                        isSearching = false
+                                    }
+                                }
+                            }
+                            searchJob = job
+                        },
+                        onPlayTrack = { track, all ->
+                            val idx = all.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                            val searchCrate = Crate(
+                                id = "crate_search",
+                                type = CrateType.SEARCH,
+                                title = strings.crateTypeLabel(CrateType.SEARCH),
+                                trackCount = all.size,
+                            )
+                            app.playbackController.playCrate(searchCrate, all, idx)
+                        },
+                        onOpenCrate = ::openCrate,
+                        onOpenArtist = ::openArtist,
+                        onStartWaveByTrack = { track ->
+                            app.playbackController.playWave(
+                                seeds = listOf("track:${track.id}"),
+                                title = "${strings.vibeWavePrefix}${track.title}",
+                            )
+                        },
+                        onToggleLikeTrack = { track -> app.playbackController.toggleLikeTrack(track) },
+                        onLongPressTrack = ::handleLongPressTrack,
+                        onDragTracksToQueueStart = if (!editQueueLocked) handleDragTracksToQueueStart else null,
+                        onDragTracksToQueueMove = if (!editQueueLocked) handleDragTracksToQueueMove else null,
+                        onDragTracksToQueueEnd = if (!editQueueLocked) handleDragTracksToQueueEnd else null,
+                        onDragTracksToQueueCancel = if (!editQueueLocked) handleDragTracksToQueueCancel else null,
+                        bottomContentPadding = scrollBottomClearance,
+                    )
+                }
+            }
+
+            // Fullscreen Settings Page overlay slides left-to-right over the app
             PlatterLayeredOverlayHost(
                 target = if (showSettings) Unit else null,
-                style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
+                style = PlatterOverlayStyle.CARD_PUSH_LEFT,
                 swipeToDismiss = true,
                 onProgressChanged = { settingsRevealState.floatValue = it },
                 onDismissRequest = { showSettings = false },
@@ -3942,7 +3966,6 @@ fun PlatterRoot(
                     artistStack = emptyList()
                     activeAllAlbumsRequest = null
                     showSearch = true
-                    scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                 },
                 onOpenSocial = {
                     desktopSidebarExpanded = false
@@ -4068,8 +4091,11 @@ fun PlatterRoot(
                     }
                 },
                 onSelectTab = { index ->
-                    if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal && openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal) {
-                        openedCrate = null
+                    if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal) {
+                        when {
+                            showSearch -> showSearch = false
+                            openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
+                        }
                     } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
                         when {
                             activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
@@ -4078,6 +4104,7 @@ fun PlatterRoot(
                             showSearch -> showSearch = false
                         }
                     } else {
+                        showSearch = false
                         if (index != PlatterTab.PLAYER.ordinal) {
                             showQueueSheet = false
                         }
@@ -4204,6 +4231,7 @@ fun PlatterRoot(
                     onOpenPlayer = {
                         isMiniQueueExpanded = false
                         showQueueSheet = false
+                        showSearch = false
                         scope.launch { pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
                     },
                     onToggleLike = { app.playbackController.toggleLikeCurrent() },
