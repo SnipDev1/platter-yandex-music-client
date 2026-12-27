@@ -645,12 +645,10 @@ fun TrackMenuSheet(
                                 .padding(top = 12.dp, bottom = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(40.dp)
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.outline.copy(alpha = 0.72f)),
+                            SheetHandleOrDesktopClose(
+                                onDismiss = { triggerDismiss() },
+                                handleColor = colorScheme.outline.copy(alpha = 0.72f),
+                                handleWidth = 40.dp,
                             )
                         }
 
@@ -1692,12 +1690,10 @@ internal fun TrackLyricsModal(
                                 .padding(top = 12.dp, bottom = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(40.dp)
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.outline.copy(alpha = 0.72f)),
+                            SheetHandleOrDesktopClose(
+                                onDismiss = { triggerDismiss() },
+                                handleColor = colorScheme.outline.copy(alpha = 0.72f),
+                                handleWidth = 40.dp,
                             )
                         }
 

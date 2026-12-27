@@ -164,6 +164,7 @@ import com.platter.music.platform.PlatterHaptic
 import com.platter.music.ui.components.AllTopAlbumsSheet
 import com.platter.music.ui.components.AllTopArtistsSheet
 import com.platter.music.ui.components.PlatterMotion
+import com.platter.music.ui.components.SheetHandleOrDesktopClose
 import com.platter.music.ui.components.AllTopTracksSheet
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
@@ -426,13 +427,7 @@ fun CollectionScreen(
         userPlaylists.chunked(playlistCols)
     }
 
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = onRefresh,
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = 1040.dp),
-    ) {
+    val collectionListContent: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -912,6 +907,26 @@ fun CollectionScreen(
             .padding(end = 2.dp, top = statusTop, bottom = navBottom + bottomContentPadding),
     )
     }
+    val uiActions = LocalPlatformUiActions.current
+    if (uiActions.isDesktop) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 1040.dp),
+        ) {
+            collectionListContent()
+        }
+    } else {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 1040.dp),
+        ) {
+            collectionListContent()
+        }
+    }
     if (topScrollOverlay != null) {
         topScrollOverlay {
             if (listState.firstVisibleItemIndex == 0) {
@@ -1125,12 +1140,10 @@ fun CollectionScreen(
                                     .padding(top = 12.dp, bottom = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(40.dp)
-                                        .height(4.dp)
-                                        .clip(CircleShape)
-                                        .background(colorScheme.outline.copy(alpha = 0.72f)),
+                                SheetHandleOrDesktopClose(
+                                    onDismiss = { triggerDismiss() },
+                                    handleColor = colorScheme.outline.copy(alpha = 0.72f),
+                                    handleWidth = 40.dp,
                                 )
                             }
 

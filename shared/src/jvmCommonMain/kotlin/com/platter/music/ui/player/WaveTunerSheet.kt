@@ -88,6 +88,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import com.platter.music.ui.components.SheetHandleOrDesktopClose
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
@@ -553,12 +554,10 @@ fun WaveTunerSheet(
                                 .padding(bottom = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(36.dp)
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(colorScheme.outline.copy(alpha = 0.7f)),
+                            SheetHandleOrDesktopClose(
+                                onDismiss = { triggerDismiss() },
+                                handleColor = colorScheme.outline.copy(alpha = 0.7f),
+                                handleWidth = 36.dp,
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(

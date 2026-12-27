@@ -191,6 +191,7 @@ import com.platter.music.playback.RoomNoticeType
 import com.platter.music.playback.RoomSyncRules
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.platform.desktopRightClick
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.platformAmbientBlur
 import com.platter.music.platform.platformDisableRgb565
@@ -430,6 +431,7 @@ internal fun LandscapeNavRail(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
+                            .desktopRightClick { if (hasCurrentTrack) onLongPressLyrics() }
                             .combinedClickable(
                                 enabled = hasCurrentTrack,
                                 onClick = onToggleLyrics,
@@ -589,6 +591,7 @@ internal fun PortraitBottomNavIsland(
                         backdropMinIntervalMs = 56L,
                     )
                     .clip(CircleShape)
+                    .desktopRightClick { if (navInteractive && hasCurrentTrack && !isCollectionTab) onLongPressLyrics() }
                     .combinedClickable(
                         enabled = navInteractive && hasCurrentTrack,
                         onClick = {

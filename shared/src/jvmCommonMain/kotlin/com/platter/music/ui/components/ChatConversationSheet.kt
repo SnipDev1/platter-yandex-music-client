@@ -747,8 +747,8 @@ private fun ChatBubbleItem(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
-    val bubbleBg = if (isMine) colorScheme.primary.copy(alpha = 0.22f) else cardBg
-    val bubbleBorder = if (isMine) colorScheme.primary.copy(alpha = 0.45f) else cardBorder
+    val bubbleBg = colorScheme.primary.copy(alpha = if (isMine) 0.24f else 0.19f)
+    val bubbleBorder = colorScheme.primary.copy(alpha = if (isMine) 0.46f else 0.36f)
 
     Row(
         modifier = Modifier.fillMaxWidth(),

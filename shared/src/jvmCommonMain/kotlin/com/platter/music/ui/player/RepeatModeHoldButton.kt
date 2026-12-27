@@ -86,6 +86,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.desktopRightClick
 import com.platter.music.ui.theme.LocalModerateGlass
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
@@ -218,6 +219,9 @@ fun RepeatHoldContainer(
         modifier = modifier
             .onGloballyPositioned { coords ->
                 anchorBounds = coords.boundsInRoot()
+            }
+            .desktopRightClick {
+                if (latestEnabled) openHoldMenu()
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button

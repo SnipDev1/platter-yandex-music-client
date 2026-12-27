@@ -158,6 +158,7 @@ import com.platter.music.playback.PlayerState
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
+import com.platter.music.platform.desktopRightClick
 import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.components.ArtistPickerDialog
 import com.platter.music.ui.components.CrossedHeartIcon
@@ -670,7 +671,7 @@ fun PlayerScreen(
                                     verticalArrangement = if (showLyrics) {
                                         Arrangement.spacedBy(6.dp)
                                     } else {
-                                        Arrangement.Bottom
+                                        Arrangement.Center
                                     },
                                 ) {
                                     AnimatedVisibility(
@@ -1240,7 +1241,7 @@ private fun PlayerDeckStage(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
-        val showDiscLyrics = showLyrics && (!uiActions.isDesktop || maxWidth <= maxHeight) && !isMenuFlipping
+        val showDiscLyrics = showLyrics && !uiActions.isDesktop && !isMenuFlipping
         val deckSize = minOf(maxWidth, maxHeight)
         val primaryColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
         val secondaryColor = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
@@ -1483,7 +1484,7 @@ private fun PlayerDeckStage(
                             { deltaMs ->
                                 val now = System.currentTimeMillis()
                                 val base = if (now - lastWheelSeekAtMs <= 300L) wheelAccumTargetMs else positionMsFlow.value
-                                val nextTarget = (base + deltaMs).coerceIn(0L, playerState.durationMs)
+                                val nextTarget = (base + deltaMs).coerceIn(0L, (playerState.durationMs - 500L).coerceAtLeast(0L))
                                 lastWheelSeekAtMs = now
                                 wheelAccumTargetMs = nextTarget
                                 onSeekToMs(nextTarget)
@@ -2440,6 +2441,7 @@ private fun LandscapeUtilityRow(
             size = btnSize,
             tint = if (showLyrics) colorScheme.primary else Color.Transparent,
             useContentBackdrop = false,
+            modifier = Modifier.desktopRightClick { onLongPressLyrics() },
         ) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 LiveTintedIcon(
@@ -2660,22 +2662,29 @@ private fun TopQueueBar(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        LiveTintedText(
-                            text = if (crate != null) sourceHeader else strings.startMyWaveCta,
-                            style = LocalTextStyle.current.merge(
-                                TextStyle(
-                                    fontSize = if (compact) 11.sp else 12.sp,
-                                    lineHeight = if (compact) 12.5.sp else 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = TextAlign.Center,
-                                ),
-                            ),
-                            colorProvider = { liveAccentProvider?.invoke()?.onSurface ?: colorScheme.onSurface },
-                            maxLines = 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .platterSlowMarquee(animationsActive),
-                        )
+                        val capsuleTitleText = if (crate != null) sourceHeader else strings.startMyWaveCta
+                        BoxWithConstraints(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val widthBucket = with(density) { (maxWidth.toPx() / 24f).roundToInt() }
+                            androidx.compose.runtime.key(capsuleTitleText, widthBucket) {
+                                LiveTintedText(
+                                    text = capsuleTitleText,
+                                    style = LocalTextStyle.current.merge(
+                                        TextStyle(
+                                            fontSize = if (compact) 11.sp else 12.sp,
+                                            lineHeight = if (compact) 12.5.sp else 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            textAlign = TextAlign.Center,
+                                        ),
+                                    ),
+                                    colorProvider = { liveAccentProvider?.invoke()?.onSurface ?: colorScheme.onSurface },
+                                    maxLines = 1,
+                                    modifier = Modifier.platterSlowMarquee(animationsActive),
+                                )
+                            }
+                        }
                         val modeSuffix = when {
                             isReverseOrderEnabled -> " · ${strings.reverseOrderBadge}"
                             isShuffleEnabled -> " · ${strings.shuffleOrderBadge}"
@@ -2996,7 +3005,29 @@ private fun TopQueueBar(
                 previewUpcoming.indexOfFirst { it.first == currentIndex }
             }
 
-            Box(modifier = stripModifier) {
+            val wheelScrollPx = with(density) { 88.dp.toPx() }
+            Box(
+                modifier = stripModifier.pointerInput(wheelScrollPx) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Scroll) {
+                                val change = event.changes.firstOrNull() ?: continue
+                                val raw = if (abs(change.scrollDelta.x) > abs(change.scrollDelta.y)) {
+                                    change.scrollDelta.x
+                                } else {
+                                    change.scrollDelta.y
+                                }
+                                if (abs(raw) > 0.001f) {
+                                    stripInteractionTick++
+                                    rowState.dispatchRawDelta(raw * wheelScrollPx)
+                                    change.consume()
+                                }
+                            }
+                        }
+                    }
+                },
+            ) {
                 LazyRow(
                     state = rowState,
                     modifier = Modifier.fillMaxWidth(),
@@ -3402,9 +3433,10 @@ private fun DesktopVolumeBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val rowCtrlHeight = if (compact) 28.dp else 32.dp
         IconButton(
             onClick = onToggleMute,
-            modifier = Modifier.size(if (compact) 28.dp else 32.dp),
+            modifier = Modifier.size(rowCtrlHeight),
         ) {
             Icon(
                 imageVector = icon,
@@ -3419,7 +3451,7 @@ private fun DesktopVolumeBar(
             valueRange = 0f..1f,
             modifier = Modifier
                 .weight(1f)
-                .height(if (compact) 22.dp else 26.dp),
+                .height(rowCtrlHeight),
             colors = SliderDefaults.colors(
                 thumbColor = colorScheme.primary,
                 activeTrackColor = colorScheme.primary,
@@ -3427,12 +3459,16 @@ private fun DesktopVolumeBar(
             ),
         )
         Box(
-            modifier = Modifier.width(if (compact) 38.dp else 42.dp),
+            modifier = Modifier
+                .width(if (compact) 38.dp else 42.dp)
+                .height(rowCtrlHeight),
             contentAlignment = Alignment.Center,
         ) {
+            val pctSize = if (compact) 10.5.sp else 11.5.sp
             Text(
                 text = "${(clamped * 100f).roundToInt()}%",
-                fontSize = if (compact) 10.5.sp else 11.5.sp,
+                fontSize = pctSize,
+                lineHeight = pctSize,
                 fontWeight = FontWeight.Medium,
                 color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

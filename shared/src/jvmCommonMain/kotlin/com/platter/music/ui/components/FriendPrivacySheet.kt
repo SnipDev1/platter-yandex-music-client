@@ -326,12 +326,10 @@ fun FriendPrivacySheet(
                             .padding(top = 10.dp, bottom = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.outline.copy(alpha = 0.6f)),
+                        SheetHandleOrDesktopClose(
+                            onDismiss = { triggerDismiss() },
+                            handleColor = colorScheme.outline.copy(alpha = 0.6f),
+                            handleWidth = 36.dp,
                         )
                     }
                     Column(

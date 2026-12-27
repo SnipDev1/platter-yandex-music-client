@@ -304,13 +304,11 @@ fun FriendProfileSheet(
                             .padding(top = 10.dp, bottom = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.outline.copy(alpha = 0.6f)),
-                        )
+                                SheetHandleOrDesktopClose(
+                                    onDismiss = { triggerDismiss() },
+                                    handleColor = colorScheme.outline.copy(alpha = 0.6f),
+                                    handleWidth = 36.dp,
+                                )
                     }
 
                     val profile = loaded?.profile
@@ -765,29 +763,18 @@ fun FriendProfileSheet(
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(10.dp),
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                 ) {
-                                                    val cov = tr.coverUrl(100)
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(38.dp)
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .background(colorScheme.surfaceVariant),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        if (cov != null) {
-                                                            AsyncImage(
-                                                                model = cov,
-                                                                contentDescription = tr.title,
-                                                                contentScale = ContentScale.Crop,
-                                                                modifier = Modifier.fillMaxSize(),
-                                                            )
-                                                        } else {
-                                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                                        }
-                                                    }
+                                                    VinylTrackCover(
+                                                        coverUrl = tr.coverUrl(150),
+                                                        size = 42.dp,
+                                                        isActive = false,
+                                                        isPopular = tr.isPopular,
+                                                        isPersonalTop = false,
+                                                        playCount = 0,
+                                                    )
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
                                                             text = tr.title,
@@ -796,9 +783,20 @@ fun FriendProfileSheet(
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                         )
-                                                        if (tr.artists.isNotBlank()) {
+                                                        val metaLine = buildString {
+                                                            tr.year?.takeIf { it > 0 }?.let { append(it) }
+                                                            if (tr.durationMs > 0L) {
+                                                                if (isNotEmpty()) append(" · ")
+                                                                append(com.platter.music.ui.theme.formatDurationMs(tr.durationMs))
+                                                            }
+                                                            if (tr.artists.isNotBlank()) {
+                                                                if (isNotEmpty()) append(" · ")
+                                                                append(tr.artists)
+                                                            }
+                                                        }
+                                                        if (metaLine.isNotBlank()) {
                                                             Text(
-                                                                text = tr.artists,
+                                                                text = metaLine,
                                                                 style = MaterialTheme.typography.bodySmall,
                                                                 color = colorScheme.onSurfaceVariant,
                                                                 maxLines = 1,

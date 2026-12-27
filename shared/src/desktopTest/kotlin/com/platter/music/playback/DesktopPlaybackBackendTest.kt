@@ -423,4 +423,13 @@ class DesktopPlaybackBackendTest {
         out.write(pcmBuf.array())
         return out.toByteArray()
     }
+
+    @Test
+    fun `resolveDesktopSeekClampMs keeps seek target safely inside track duration`() {
+        assertEquals(0L, DesktopPlaybackBackend.resolveDesktopSeekClampMs(-500L, 180_000L))
+        assertEquals(42_000L, DesktopPlaybackBackend.resolveDesktopSeekClampMs(42_000L, 180_000L))
+        assertEquals(179_700L, DesktopPlaybackBackend.resolveDesktopSeekClampMs(180_000L, 180_000L))
+        assertEquals(179_700L, DesktopPlaybackBackend.resolveDesktopSeekClampMs(200_000L, 180_000L))
+        assertEquals(5_000L, DesktopPlaybackBackend.resolveDesktopSeekClampMs(5_000L, 0L))
+    }
 }

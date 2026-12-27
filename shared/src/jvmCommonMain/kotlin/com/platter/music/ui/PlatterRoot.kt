@@ -3343,10 +3343,11 @@ fun PlatterRoot(
                         )
                     }
             }
-            LaunchedEffect(playerState.currentTrack?.id, curAmbientUrl, deckColors.isDark) {
+            LaunchedEffect(playerState.currentTrack?.id, curAmbientUrl, deckColors.isDark, playerState.recordSwapEpoch) {
                 bgBackdrop.lastRecordNanos = 0L
                 discBackdrop.lastRecordNanos = 0L
                 contentBackdrop.lastRecordNanos = 0L
+                if (discBackdropActiveRef[0]) discEffectFrameTick++
             }
             // Live full-bleed ambient artwork & cover palette gradient recorded into bgBackdrop
             Box(
@@ -3390,6 +3391,9 @@ fun PlatterRoot(
                                         onSuccess = {
                                             ambientCoverImages[url] = it.result.image
                                             bgBackdrop.lastRecordNanos = 0L
+                                            discBackdrop.lastRecordNanos = 0L
+                                            contentBackdrop.lastRecordNanos = 0L
+                                            if (discBackdropActiveRef[0]) discEffectFrameTick++
                                         },
                                         onError = { ambientCoverImages.remove(url) },
                                         modifier = Modifier
@@ -3610,7 +3614,7 @@ fun PlatterRoot(
                     originPxProvider = discOriginPxProvider,
                     onFrameTick = {
                         lastDiscEffectNanos[0] = System.nanoTime()
-                        if (needsDiscBackdrop) discEffectFrameTick++
+                        if (discBackdropActiveRef[0]) discEffectFrameTick++
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -3655,7 +3659,7 @@ fun PlatterRoot(
                         coverWhiteness = playerState.coverWhiteness,
                         intensityMultiplier = if (discLyricsOccluded && isPlayerVisibleInPager) 0.45f else 1f,
                         onFrameTick = {
-                            if (needsDiscBackdrop) discEffectFrameTick++
+                            if (discBackdropActiveRef[0]) discEffectFrameTick++
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -3888,6 +3892,7 @@ fun PlatterRoot(
                     snackbarHostState = snackbarHostState,
                     statusTop = statusTop,
                     navBottom = navBottom,
+                    isSettled = settingsRevealState.floatValue >= 0.999f,
                     onDismiss = triggerDismiss,
                     onOpenRecap = {
                         showSettings = false
@@ -3916,8 +3921,11 @@ fun PlatterRoot(
 
         if (isDesktopShell && !showSettings && !showRecap && !showHolidayRecap && activeRztTrack == null) {
             val handleSelectTab: (Int) -> Unit = { index ->
-                if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal && openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal) {
-                    openedCrate = null
+                if (index == PlatterTab.PLAYER.ordinal && pagerState.currentPage == PlatterTab.PLAYER.ordinal) {
+                    when {
+                        showSearch -> showSearch = false
+                        openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal -> openedCrate = null
+                    }
                 } else if (index == PlatterTab.COLLECTION.ordinal && pagerState.currentPage == PlatterTab.COLLECTION.ordinal) {
                     when {
                         activeAllAlbumsRequest != null -> activeAllAlbumsRequest = null
@@ -3926,6 +3934,7 @@ fun PlatterRoot(
                         showSearch -> showSearch = false
                     }
                 } else {
+                    showSearch = false
                     if (index != PlatterTab.PLAYER.ordinal) showQueueSheet = false
                     scope.launch {
                         pagerState.animateScrollToPage(
@@ -5303,6 +5312,7 @@ private fun PlatterSettingsOverlay(
     snackbarHostState: SnackbarHostState,
     statusTop: Dp,
     navBottom: Dp,
+    isSettled: Boolean = true,
     onDismiss: () -> Unit,
     onOpenRecap: () -> Unit,
     onToggleHolidayTheme: (Boolean) -> Unit,
@@ -5331,7 +5341,11 @@ private fun PlatterSettingsOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidGlassBackdropSource(settingsScrollBackdrop, minRecordIntervalMs = 48L),
+                .liquidGlassBackdropSource(
+                    settingsScrollBackdrop,
+                    enabled = isSettled && !uiActions.isDesktop,
+                    minRecordIntervalMs = 48L,
+                ),
         ) {
             Spacer(
                 modifier = Modifier
@@ -5450,15 +5464,15 @@ private fun PlatterSettingsOverlay(
             GlassCircleButton(
                 onClick = onDismiss,
                 size = 40.dp,
-                strong = true,
-                blurRadius = 12.dp,
-                explicitBackdrop = settingsScrollBackdrop,
+                tint = colorScheme.primary,
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
                 modifier = Modifier.align(Alignment.CenterStart),
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = strings.back,
-                    tint = colorScheme.onBackground,
+                    tint = androidx.compose.ui.graphics.lerp(colorScheme.onBackground, colorScheme.primary, 0.28f),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -5469,27 +5483,33 @@ private fun PlatterSettingsOverlay(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 52.dp)
+                    .height(40.dp)
                     .liquidGlass(
-                        cornerRadius = 24.dp,
+                        cornerRadius = 20.dp,
                         isDark = deckColors.isDark,
-                        strong = true,
-                        blurRadius = 12.dp,
+                        tint = colorScheme.primary,
+                        useContentBackdrop = false,
+                        blurRadius = 0.dp,
                         refractionThickness = 16.dp,
                         dispersion = 4.4f,
                         shapeOverride = CircleShape,
-                        explicitBackdrop = settingsScrollBackdrop,
-                        backdropMinIntervalMs = 50L,
                     ),
             ) {
-                Text(
-                    text = strings.settingsTitle,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                )
+                Box(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = strings.settingsTitle,
+                        fontSize = 14.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onBackground,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

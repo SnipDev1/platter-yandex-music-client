@@ -639,13 +639,15 @@ fun TurntableDeck(
             Modifier.pointerInput(onWheelSeekDeltaMs, widthPx, heightPx) {
                 awaitPointerEventScope {
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                         if (event.type == PointerEventType.Scroll) {
                             val change = event.changes.firstOrNull() ?: continue
                             val dist = hypot(change.position.x - platterCenter.x, change.position.y - platterCenter.y)
-                            if (dist <= platterRadius * 1.04f && abs(change.scrollDelta.y) > 0.001f) {
-                                // Scrolling up (negative y) seeks forward +5s per notch; down seeks backward
-                                val deltaMs = (-change.scrollDelta.y * 5_000f).roundToLong()
+                            val rawDelta = if (abs(change.scrollDelta.y) >= abs(change.scrollDelta.x)) change.scrollDelta.y else change.scrollDelta.x
+                            if (dist <= platterRadius * 1.12f && abs(rawDelta) > 0.001f) {
+                                // Scrolling up (negative y) seeks forward +5s per notch & visibly rotates the disc.
+                                val deltaMs = (-rawDelta * 5_000f).roundToLong()
+                                platterAngleState.floatValue = normalizeAngle360(platterAngleState.floatValue - rawDelta * 36f)
                                 if (deltaMs != 0L) {
                                     onWheelSeekDeltaMs(deltaMs)
                                     change.consume()

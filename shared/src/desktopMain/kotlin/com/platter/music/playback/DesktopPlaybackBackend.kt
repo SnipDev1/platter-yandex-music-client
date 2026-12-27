@@ -87,6 +87,11 @@ class DesktopPlaybackBackend(
         @Volatile
         private var nativeLibsPreloaded = false
 
+        internal fun resolveDesktopSeekClampMs(targetMs: Long, durationMs: Long): Long {
+            val safe = targetMs.coerceAtLeast(0L)
+            return if (durationMs > 600L) safe.coerceAtMost(durationMs - 300L) else safe
+        }
+
         private class AvioSession(
             val source: SeekableByteSource,
             val positionRef: AtomicLong,
@@ -513,11 +518,11 @@ class DesktopPlaybackBackend(
     }
 
     override fun seekTo(positionMs: Long) {
-        val clamped = positionMs.coerceAtLeast(0L)
         var startItem: QueuedTrack? = null
         var startGen = 0L
         var startStop: AtomicBoolean? = null
         synchronized(commandLock) {
+            val clamped = resolveDesktopSeekClampMs(positionMs, durationMsState)
             pendingSeekMs.set(clamped)
             positionMsState = clamped
             timelineSamples.set((clamped * OUTPUT_SAMPLE_RATE) / 1000L)
@@ -533,7 +538,7 @@ class DesktopPlaybackBackend(
         }
         if (startItem != null && startStop != null) {
             emitState(isBuffering = true, isReady = false, isEnded = false)
-            spawnWorkerThread(startItem!!, clamped, startGen, startStop!!)
+            spawnWorkerThread(startItem!!, positionMsState, startGen, startStop!!)
         }
     }
 
@@ -1174,6 +1179,9 @@ class DesktopPlaybackBackend(
             var prevR = 0
 
             var reachedEof = false
+            var decodedFrameSinceSeek = initialSeekMs <= 0L
+            var lastSeekTargetMs = initialSeekMs.coerceAtLeast(0L)
+            var retriedSeekAfterEof = false
             val streamTimeBase = stream.time_base()
             var syncWallNs = System.nanoTime()
             var syncWrittenAudioMs = 0.0
@@ -1242,12 +1250,16 @@ class DesktopPlaybackBackend(
             while (!localStop.get() && sessionGeneration == gen) {
                 val pending = pendingSeekMs.getAndSet(-1L)
                 if (pending >= 0L) {
+                    val safePending = resolveDesktopSeekClampMs(pending, durMs)
                     reachedEof = false
+                    decodedFrameSinceSeek = false
+                    retriedSeekAfterEof = false
+                    lastSeekTargetMs = safePending
                     lineRef.get()?.flush()
-                    performSeek(fmtCtx, codecCtx, swrCtx, streamIdx, pending)
-                    positionMsState = pending
-                    timelineSamples.set((pending * OUTPUT_SAMPLE_RATE) / 1000L)
-                    seekSkipTargetMs = pending
+                    performSeek(fmtCtx, codecCtx, swrCtx, streamIdx, safePending)
+                    positionMsState = safePending
+                    timelineSamples.set((safePending * OUTPUT_SAMPLE_RATE) / 1000L)
+                    seekSkipTargetMs = if (durMs > 1_500L) safePending.coerceAtMost(durMs - 1_500L) else safePending
                     fractionalFramePos = 0.0
                     resetPacingClock()
                 }
@@ -1255,6 +1267,29 @@ class DesktopPlaybackBackend(
                 if (!waitWhilePaused()) return false
 
                 if (reachedEof) {
+                    // Guard against VBR/stream seek landing at EOF right after scrubbing: never auto-skip to next track.
+                    if (!decodedFrameSinceSeek || seekSkipTargetMs >= 0L) {
+                        if (!retriedSeekAfterEof && lastSeekTargetMs > 0L) {
+                            retriedSeekAfterEof = true
+                            val backMs = (lastSeekTargetMs - 2_000L).coerceAtLeast(0L)
+                            reachedEof = false
+                            seekSkipTargetMs = -1L
+                            performSeek(fmtCtx, codecCtx, swrCtx, streamIdx, backMs)
+                            positionMsState = backMs
+                            timelineSamples.set((backMs * OUTPUT_SAMPLE_RATE) / 1000L)
+                            resetPacingClock()
+                            continue
+                        }
+                        reachedEof = false
+                        seekSkipTargetMs = -1L
+                        var notifyPaused: Boolean? = null
+                        synchronized(commandLock) {
+                            playWhenReadyState = false
+                            notifyPaused = updatePlayingFlagLocked(false)
+                        }
+                        notifyPaused?.let { playing -> listeners.forEach { it.onIsPlayingChanged(playing) } }
+                        continue
+                    }
                     if (nextItem == null) {
                         lineRef.get()?.drain()
                     }
@@ -1347,6 +1382,7 @@ class DesktopPlaybackBackend(
                     )
                     avutil.av_frame_unref(frame)
                     if (convertedFrames <= 0) continue
+                    decodedFrameSinceSeek = true
 
                     val rawByteCount = convertedFrames * OUTPUT_CHANNELS * 2
                     outStereoBuf?.position(0)
@@ -1530,7 +1566,7 @@ class DesktopPlaybackBackend(
         swrCtx: SwrContext,
         streamIdx: Int,
         targetMs: Long,
-    ) {
+    ): Boolean {
         val stream = fmtCtx.streams(streamIdx)
         val tb = stream.time_base()
         val targetTs = if (tb.num() > 0 && tb.den() > 0) {
@@ -1539,10 +1575,15 @@ class DesktopPlaybackBackend(
             avutil.av_rescale(targetMs, avutil.AV_TIME_BASE.toLong(), 1000L)
         }
         val seekIdx = if (tb.num() > 0 && tb.den() > 0) streamIdx else -1
-        avformat.av_seek_frame(fmtCtx, seekIdx, targetTs.coerceAtLeast(0L), avformat.AVSEEK_FLAG_BACKWARD)
+        var rc = avformat.av_seek_frame(fmtCtx, seekIdx, targetTs.coerceAtLeast(0L), avformat.AVSEEK_FLAG_BACKWARD)
+        if (rc < 0 && seekIdx != -1) {
+            val fallbackTs = avutil.av_rescale(targetMs, avutil.AV_TIME_BASE.toLong(), 1000L)
+            rc = avformat.av_seek_frame(fmtCtx, -1, fallbackTs.coerceAtLeast(0L), avformat.AVSEEK_FLAG_BACKWARD)
+        }
         avcodec.avcodec_flush_buffers(codecCtx)
         // Drain any stale swresample buffered samples
         swresample.swr_drop_output(swrCtx, Int.MAX_VALUE)
+        return rc >= 0
     }
 
     private fun openStereoOutputLine(): SourceDataLine? = runCatching {

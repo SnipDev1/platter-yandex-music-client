@@ -663,6 +663,7 @@ fun SearchScreen(
                                 Text(
                                     text = strings.searchMusicPlaceholder,
                                     fontSize = 14.sp,
+                                    lineHeight = 14.sp,
                                     color = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -675,6 +676,7 @@ fun SearchScreen(
                                 textStyle = TextStyle(
                                     color = colorScheme.onSurface,
                                     fontSize = 14.sp,
+                                    lineHeight = 14.sp,
                                 ),
                                 cursorBrush = SolidColor(colorScheme.primary),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -719,8 +721,7 @@ fun SearchScreen(
                             .liquidGlass(
                                 cornerRadius = 22.dp,
                                 isDark = deckColors.isDark,
-                                tint = if (selectedType != "all") colorScheme.primary else Color.Transparent,
-                                strong = selectedType != "all",
+                                tint = if (selectedType != "all") colorScheme.primary else colorScheme.primary.copy(alpha = 0.25f),
                                 useContentBackdrop = false,
                                 blurRadius = 0.dp,
                                 refractionThickness = 14.dp,
@@ -728,14 +729,16 @@ fun SearchScreen(
                                 shapeOverride = CircleShape,
                             )
                             .clickable(role = Role.DropdownList) { filterMenuExpanded = true }
-                            .padding(start = 12.dp, end = 8.dp),
+                            .padding(start = 13.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             text = selectedFilterLabel,
                             fontSize = 12.sp,
+                            lineHeight = 12.sp,
                             fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
                             color = if (selectedType != "all") colorScheme.primary else colorScheme.onSurface,
                             maxLines = 1,
                         )
@@ -743,15 +746,15 @@ fun SearchScreen(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,
                             tint = if (selectedType != "all") colorScheme.primary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                     DropdownMenu(
                         expanded = filterMenuExpanded,
                         onDismissRequest = { filterMenuExpanded = false },
-                        containerColor = Color(0xFF1A1E28).copy(alpha = 0.96f),
+                        containerColor = Color(0xFF1A202E).copy(alpha = 0.72f),
                         shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
                     ) {
                         filters.forEach { (key, label) ->
                             val isSelected = selectedType == key

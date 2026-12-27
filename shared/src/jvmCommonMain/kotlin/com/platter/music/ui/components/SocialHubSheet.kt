@@ -2884,12 +2884,12 @@ private fun InPlaceChatMessageBubble(
     val bubbleBg = when {
         isHighlighted -> androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.46f else 0.30f)
         isMine -> androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.30f else 0.16f)
-        else -> opaqueBase
+        else -> androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.24f else 0.14f)
     }
     val bubbleBorder = when {
         isHighlighted -> colorScheme.primary
-        isMine -> colorScheme.primary.copy(alpha = 0.46f)
-        else -> opaqueBorder
+        isMine -> colorScheme.primary.copy(alpha = 0.48f)
+        else -> colorScheme.primary.copy(alpha = 0.38f)
     }
     val bubbleShape = remember(isMine, isFirstInGroup, isLastInGroup) {
         RoundedCornerShape(
@@ -4958,9 +4958,20 @@ private fun FriendProfileTrackRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (track.artists.isNotBlank()) {
+                val metaLine = buildString {
+                    track.year?.takeIf { it > 0 }?.let { append(it) }
+                    if (track.durationMs > 0L) {
+                        if (isNotEmpty()) append(" · ")
+                        append(com.platter.music.ui.theme.formatDurationMs(track.durationMs))
+                    }
+                    if (track.artists.isNotBlank()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(track.artists)
+                    }
+                }
+                if (metaLine.isNotBlank()) {
                     Text(
-                        text = track.artists,
+                        text = metaLine,
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,

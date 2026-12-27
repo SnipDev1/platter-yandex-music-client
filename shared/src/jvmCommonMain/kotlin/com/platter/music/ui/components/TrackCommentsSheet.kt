@@ -178,12 +178,10 @@ internal fun TrackCommentsSheet(
                         .padding(bottom = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(38.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.onSurface.copy(alpha = 0.24f)),
+                    SheetHandleOrDesktopClose(
+                        onDismiss = onDismiss,
+                        handleColor = colorScheme.onSurface.copy(alpha = 0.24f),
+                        handleWidth = 38.dp,
                     )
                 }
 
