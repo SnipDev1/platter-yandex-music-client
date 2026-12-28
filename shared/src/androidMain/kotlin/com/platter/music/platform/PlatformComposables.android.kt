@@ -1075,6 +1075,7 @@ actual fun PlatformVinylDiscSurface(
     coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
+    fixedBackdropOriginInRoot: Offset?,
     shaderSlot: Int,
     modifier: Modifier,
 ) {
@@ -1102,6 +1103,7 @@ actual fun PlatformVinylDiscSurface(
             coverWhiteness = coverWhiteness,
             translationXProvider = translationXProvider,
             freezeBackdropProvider = freezeBackdropProvider,
+            fixedBackdropOriginInRoot = fixedBackdropOriginInRoot,
             shaderSlot = shaderSlot,
             modifier = modifier,
         )
@@ -1276,6 +1278,7 @@ private fun AgslVinylDiscSurface(
     coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
+    fixedBackdropOriginInRoot: Offset?,
     shaderSlot: Int,
     modifier: Modifier,
 ) {
@@ -1335,9 +1338,11 @@ private fun AgslVinylDiscSurface(
 
     Canvas(
         modifier = modifier.onGloballyPositioned { coords ->
-            val base = coords.positionInRoot() - Offset(latestTranslationX(), 0f)
-            if (abs(base.x - discBasePos.x) > 0.5f || abs(base.y - discBasePos.y) > 0.5f) {
-                discBasePos = base
+            if (fixedBackdropOriginInRoot == null) {
+                val base = coords.positionInRoot() - Offset(latestTranslationX(), 0f)
+                if (abs(base.x - discBasePos.x) > 0.5f || abs(base.y - discBasePos.y) > 0.5f) {
+                    discBasePos = base
+                }
             }
         },
     ) {
@@ -1369,8 +1374,8 @@ private fun AgslVinylDiscSurface(
         } else {
             null
         }
-        val dx = if (activeBackdrop != null) (discBasePos.x + latestTranslationX()) - activeBackdrop.rootPosition.x else 0f
-        val dy = if (activeBackdrop != null) discBasePos.y - activeBackdrop.rootPosition.y else 0f
+        val dx = if (activeBackdrop != null) (fixedBackdropOriginInRoot?.x ?: (discBasePos.x + latestTranslationX())) - activeBackdrop.rootPosition.x else 0f
+        val dy = if (activeBackdrop != null) (fixedBackdropOriginInRoot?.y ?: discBasePos.y) - activeBackdrop.rootPosition.y else 0f
         val liveAccent = liveAccentProvider?.invoke()
         val effectiveDarkMix = liveAccent?.darkMix ?: if (isDark) 1f else 0f
         val boundR = platterRadius * 1.015f
@@ -1395,9 +1400,12 @@ private fun AgslVinylDiscSurface(
             val k9 = activeBackdrop?.frameVersion ?: -1
             val k10 = dx.roundToInt()
             val k11 = dy.roundToInt()
-            val dirty = staticKey[0] != k0 || staticKey[1] != k1 || staticKey[2] != k2 || staticKey[3] != k3 ||
-                staticKey[4] != k4 || staticKey[5] != k5 || staticKey[6] != k6 || staticKey[7] != k7 ||
-                staticKey[8] != k8 || staticKey[9] != k9 || staticKey[10] != k10 || staticKey[11] != k11
+            val frozen = freezeBackdropProvider() && staticKey[0] != Int.MIN_VALUE
+            val dirty = !frozen && (
+                staticKey[0] != k0 || staticKey[1] != k1 || staticKey[2] != k2 || staticKey[3] != k3 ||
+                    staticKey[4] != k4 || staticKey[5] != k5 || staticKey[6] != k6 || staticKey[7] != k7 ||
+                    staticKey[8] != k8 || staticKey[9] != k9 || staticKey[10] != k10 || staticKey[11] != k11
+                )
             if (dirty) {
                 if (activeBackdrop != null && (localClipCache[0] != half || localClipCache[1] != platterRadius)) {
                     localRingClipPath.reset()

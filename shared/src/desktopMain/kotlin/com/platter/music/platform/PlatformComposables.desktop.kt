@@ -889,6 +889,7 @@ actual fun PlatformVinylDiscSurface(
     coverWhiteness: Float,
     translationXProvider: () -> Float,
     freezeBackdropProvider: () -> Boolean,
+    fixedBackdropOriginInRoot: Offset?,
     shaderSlot: Int,
     modifier: Modifier,
 ) {
@@ -967,9 +968,11 @@ actual fun PlatformVinylDiscSurface(
 
     Canvas(
         modifier = modifier.onGloballyPositioned { coords ->
-            val base = coords.positionInRoot() - Offset(latestTranslationX(), 0f)
-            if (kotlin.math.abs(base.x - discBasePos.x) > 0.5f || kotlin.math.abs(base.y - discBasePos.y) > 0.5f) {
-                discBasePos = base
+            if (fixedBackdropOriginInRoot == null) {
+                val base = coords.positionInRoot() - Offset(latestTranslationX(), 0f)
+                if (kotlin.math.abs(base.x - discBasePos.x) > 0.5f || kotlin.math.abs(base.y - discBasePos.y) > 0.5f) {
+                    discBasePos = base
+                }
             }
         },
     ) {
@@ -996,16 +999,17 @@ actual fun PlatformVinylDiscSurface(
         if (canRefract && rfBuilder != null) {
             val backdrop = activeBackdrop!!
             val version = backdrop.frameVersion
-            val dx = (discBasePos.x + latestTranslationX()) - backdrop.rootPosition.x
-            val dy = discBasePos.y - backdrop.rootPosition.y
+            val dx = (fixedBackdropOriginInRoot?.x ?: (discBasePos.x + latestTranslationX())) - backdrop.rootPosition.x
+            val dy = (fixedBackdropOriginInRoot?.y ?: discBasePos.y) - backdrop.rootPosition.y
             val geomChanged = cacheInt[1] != w ||
                 cacheInt[2] != h ||
                 kotlin.math.abs(dx - cachePos[0]) > 2.5f ||
                 kotlin.math.abs(dy - cachePos[1]) > 2.5f
             val nowNs = System.nanoTime()
+            val neverRecorded = cacheInt[0] == -1
             val frozen = freezeBackdropProvider?.invoke() == true
             val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 32_000_000L
-            if (!frozen && (geomChanged || (cacheInt[0] != version && intervalElapsed))) {
+            if (neverRecorded || (!frozen && (geomChanged || (cacheInt[0] != version && intervalElapsed)))) {
                 val bw = (w * discBlurScale).roundToInt().coerceAtLeast(2)
                 val bh = (h * discBlurScale).roundToInt().coerceAtLeast(2)
                 val sx = bw.toFloat() / w.toFloat()

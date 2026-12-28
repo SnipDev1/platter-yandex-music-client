@@ -15,19 +15,25 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
@@ -65,6 +71,8 @@ internal data class SleeveDropPose(
     val newSleeveLift: Float,
     val haloAlpha: Float,
 )
+
+private val COVER_SIZE_SUFFIX_REGEX = Regex("/\\d+x\\d+$")
 
 private fun seg01(u: Float, a: Float, b: Float): Float =
     ((u - a) / (b - a).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
@@ -122,7 +130,7 @@ internal fun sleeveSpringStep(
     }
 }
 
-/** Variant #04: Weighted Spring Drop (470 ms) — underdamped 96°->90° flick + tactile spindle settle. */
+/** Variant #04: Weighted Spring Drop (470 ms) — crisp 95°->90° CW flick + tactile spindle settle. */
 internal fun computeWeightedSpringDropPose(uRaw: Float): SleeveDropPose {
     val u = uRaw.coerceIn(0f, 1f)
     val totalSec = WEIGHTED_SPRING_DROP_DURATION_MS / 1000f
@@ -140,7 +148,8 @@ internal fun computeWeightedSpringDropPose(uRaw: Float): SleeveDropPose {
         newEject = ejectSpring,
         newDiscAlpha = seg01(u, 0.38f, 0.45f),
         newDiscScale = 0.38f + 0.62f * ejectClamped,
-        newDiscSpinDeg = 110f * ejectClamped,
+        // Spins -110° -> 0° during flight so landing matches the turntable seamlessly.
+        newDiscSpinDeg = -110f * (1f - ejectClamped.coerceIn(0f, 1.05f)),
         newSleeveAngleDeg = (90f * openSpring * closeFactor).coerceAtLeast(0f),
         newSleeveLift = 0.10f * sin(seg01(u, 0.30f, 0.78f) * PI.toFloat()),
         haloAlpha = (1f - 1.2f * sin(u * PI.toFloat())).coerceIn(0f, 1f),
@@ -167,24 +176,48 @@ internal class SleeveDropRun(
     val oldCoverUrl: String?,
     val oldAccent: Color,
     val oldSecondary: Color,
+    val oldWhiteness: Float,
     val oldMedalStyle: DiscMedalStyle?,
     val oldAngleDeg: Float,
     val oldAnchorLocal: Offset,
+    val newTrackId: String,
     val newCoverUrl: String?,
-    val newAccent: Color,
-    val newSecondary: Color,
+    newAccent: Color,
+    newSecondary: Color,
+    newWhiteness: Float,
     val newMedalStyle: DiscMedalStyle?,
     val newAnchorLocal: Offset,
     val sleeveSizePx: Float,
     val deckCenterLocal: Offset,
+    val deckTopLeftInRoot: Offset,
     val deckDiameterPx: Float,
     val progress: Animatable<Float, AnimationVector1D> = Animatable(0f),
-)
+) {
+    // Updated live if PlaybackController finishes extracting the new cover palette mid-flight.
+    val newAccentState: MutableState<Color> = mutableStateOf(newAccent)
+    val newSecondaryState: MutableState<Color> = mutableStateOf(newSecondary)
+    val newWhitenessState: MutableFloatState = mutableFloatStateOf(newWhiteness)
+}
 
+private fun thumb200Url(coverUrl: String?): String? {
+    if (coverUrl.isNullOrBlank()) return null
+    return if (coverUrl.startsWith("http", ignoreCase = true)) {
+        COVER_SIZE_SUFFIX_REGEX.replace(coverUrl, "/200x200").takeIf { it != coverUrl } ?: coverUrl
+    } else {
+        coverUrl
+    }
+}
+
+/**
+ * Zero-recomposition GPU-layer overlay for Variant #04: `run.progress.value` is read strictly
+ * inside draw / graphicsLayer lambdas so Compose never recomposes the discs per frame.
+ */
 @Composable
 internal fun WeightedSpringDropOverlay(
     run: SleeveDropRun,
     deckColors: PlatterDeckColors,
+    lightTiltProvider: () -> Offset,
+    landingAngleProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -194,10 +227,8 @@ internal fun WeightedSpringDropOverlay(
     val sleeveSizeDp = with(density) { run.sleeveSizePx.toDp() }
     val platterRadius = run.deckDiameterPx * 0.475f
     val deckCenter = Offset(run.deckDiameterPx * 0.5f, run.deckDiameterPx * 0.5f)
-    val pose = computeWeightedSpringDropPose(run.progress.value)
-
-    val oldMouth = computeSleeveMouthWorld(run.oldAnchorLocal, run.sleeveSizePx, pose.oldSleeveAngleDeg, 0f)
-    val newMouth = computeSleeveMouthWorld(run.newAnchorLocal, run.sleeveSizePx, pose.newSleeveAngleDeg, pose.newSleeveLift)
+    val oldThumbUrl = remember(run.oldCoverUrl) { thumb200Url(run.oldCoverUrl) }
+    val newThumbUrl = remember(run.newCoverUrl) { thumb200Url(run.newCoverUrl) }
 
     val oldCover600 = remember(run.oldCoverUrl, platformContext) {
         run.oldCoverUrl?.let { ImageRequest.Builder(platformContext).data(it).size(600).build() }
@@ -205,175 +236,225 @@ internal fun WeightedSpringDropOverlay(
     val newCover600 = remember(run.newCoverUrl, platformContext) {
         run.newCoverUrl?.let { ImageRequest.Builder(platformContext).data(it).size(600).build() }
     }
-    val oldCover200 = remember(run.oldCoverUrl, platformContext) {
-        run.oldCoverUrl?.let { ImageRequest.Builder(platformContext).data(it).size(200).build() }
+    val oldCover200 = remember(oldThumbUrl, platformContext) {
+        oldThumbUrl?.let { ImageRequest.Builder(platformContext).data(it).size(200).build() }
     }
-    val newCover200 = remember(run.newCoverUrl, platformContext) {
-        run.newCoverUrl?.let { ImageRequest.Builder(platformContext).data(it).size(200).build() }
+    val newCover200 = remember(newThumbUrl, platformContext) {
+        newThumbUrl?.let { ImageRequest.Builder(platformContext).data(it).size(200).build() }
     }
 
+    key(run.epoch) {
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Retracting old vinyl disc (clips behind old sleeve mouth once halfway inside)
-        if (pose.oldDiscAlpha > 0.02f) {
-            val ox = run.deckCenterLocal.x + (oldMouth.x - run.deckCenterLocal.x) * pose.oldRetract
-            val oy = run.deckCenterLocal.y + ((oldMouth.y - run.sleeveSizePx * 0.14f) - run.deckCenterLocal.y) * pose.oldRetract
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = pose.oldDiscAlpha
-                    },
-            ) {
-                VinylDropDiscBox(
-                    coverModel = oldCover600,
-                    platterCenter = deckCenter,
-                    platterRadius = platterRadius,
-                    angleDeg = run.oldAngleDeg - 70f * pose.oldRetract,
-                    medalStyle = run.oldMedalStyle,
-                    accentColor = run.oldAccent,
-                    secondaryColor = run.oldSecondary,
-                    deckColors = deckColors,
-                    surfaceVariant = surfaceVariant,
-                    deckSizePx = run.deckDiameterPx,
-                    deckSizeDp = deckSizeDp,
-                    worldCenter = Offset(ox, oy),
-                    scale = pose.oldDiscScale,
-                    clipAboveY = if (pose.oldRetract > 0.45f) oldMouth.y - 4f else null,
-                    shaderSlot = 1,
-                )
-            }
-        }
+        // 1. Old vinyl disc retracting into rotated old sleeve (pure GPU clip + layer transform)
+        VinylDropDiscLayer(
+            coverKey = run.oldCoverUrl,
+            fallbackModel = oldCover200,
+            coverModel = oldCover600,
+            platterCenter = deckCenter,
+            platterRadius = platterRadius,
+            staticDiscAngleDeg = run.oldAngleDeg,
+            labelAngleProvider = {
+                val p = computeWeightedSpringDropPose(run.progress.value)
+                run.oldAngleDeg - 70f * p.oldRetract
+            },
+            medalStyle = run.oldMedalStyle,
+            accentColor = run.oldAccent,
+            secondaryColor = run.oldSecondary,
+            coverWhiteness = run.oldWhiteness,
+            lightTiltProvider = lightTiltProvider,
+            deckColors = deckColors,
+            surfaceVariant = surfaceVariant,
+            deckSizeDp = deckSizeDp,
+            fixedBackdropOriginInRoot = run.deckTopLeftInRoot,
+            freezeBackdrop = true,
+            shaderSlot = 1,
+            clipModifier = Modifier.drawWithContent {
+                val p = computeWeightedSpringDropPose(run.progress.value)
+                if (p.oldDiscAlpha <= 0.01f) return@drawWithContent
+                if (p.oldRetract > 0.45f) {
+                    val mouth = computeSleeveMouthWorld(run.oldAnchorLocal, run.sleeveSizePx, p.oldSleeveAngleDeg, 0f)
+                    clipRect(top = (mouth.y - 4f).coerceIn(0f, size.height)) {
+                        this@drawWithContent.drawContent()
+                    }
+                } else {
+                    drawContent()
+                }
+            },
+            transformModifier = Modifier.graphicsLayer {
+                val p = computeWeightedSpringDropPose(run.progress.value)
+                val mouth = computeSleeveMouthWorld(run.oldAnchorLocal, run.sleeveSizePx, p.oldSleeveAngleDeg, 0f)
+                val ox = run.deckCenterLocal.x + (mouth.x - run.deckCenterLocal.x) * p.oldRetract
+                val oy = run.deckCenterLocal.y + ((mouth.y - run.sleeveSizePx * 0.14f) - run.deckCenterLocal.y) * p.oldRetract
+                translationX = ox - run.deckDiameterPx * 0.5f
+                translationY = oy - run.deckDiameterPx * 0.5f
+                scaleX = p.oldDiscScale
+                scaleY = p.oldDiscScale
+                alpha = p.oldDiscAlpha
+            },
+        )
 
         // 2. Old sleeve jacket rotating 90° CW while swallowing the old disc
-        if (pose.oldSleeveAngleDeg > 0.4f || pose.oldDiscAlpha > 0.05f) {
-            RotatingSleeveBox(
-                coverModel = oldCover200,
-                centerLocal = run.oldAnchorLocal,
-                sizePx = run.sleeveSizePx,
-                sizeDp = sleeveSizeDp,
-                angleCwDeg = pose.oldSleeveAngleDeg,
-                lift = 0f,
-                accent = run.oldAccent,
-                alpha = (1f - seg01(run.progress.value, 0.34f, 0.56f)).coerceIn(0f, 1f),
-            )
-        }
+        RotatingSleeveLayer(
+            fallbackModel = oldCover200,
+            centerLocal = run.oldAnchorLocal,
+            sizePx = run.sleeveSizePx,
+            sizeDp = sleeveSizeDp,
+            angleProvider = { computeWeightedSpringDropPose(run.progress.value).oldSleeveAngleDeg },
+            liftProvider = { 0f },
+            alphaProvider = {
+                val u = run.progress.value
+                val p = computeWeightedSpringDropPose(u)
+                if (p.oldSleeveAngleDeg <= 0.4f && p.oldDiscAlpha <= 0.05f) 0f
+                else (1f - seg01(u, 0.34f, 0.56f)).coerceIn(0f, 1f)
+            },
+            accentProvider = { run.oldAccent },
+        )
 
-        // 3. Ejecting new vinyl disc (slides out from new sleeve's bottom mouth onto platter center)
-        if (pose.newDiscAlpha > 0.02f) {
-            val ejectClamped = pose.newEject.coerceIn(0f, 1f)
-            val nx = newMouth.x + (run.deckCenterLocal.x - newMouth.x) * ejectClamped
-            val ny = (newMouth.y - run.sleeveSizePx * 0.08f) +
-                (run.deckCenterLocal.y - (newMouth.y - run.sleeveSizePx * 0.08f)) * pose.newEject
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = pose.newDiscAlpha },
-            ) {
-                VinylDropDiscBox(
-                    coverModel = newCover600,
-                    platterCenter = deckCenter,
-                    platterRadius = platterRadius,
-                    angleDeg = pose.newDiscSpinDeg,
-                    medalStyle = run.newMedalStyle,
-                    accentColor = run.newAccent,
-                    secondaryColor = run.newSecondary,
-                    deckColors = deckColors,
-                    surfaceVariant = surfaceVariant,
-                    deckSizePx = run.deckDiameterPx,
-                    deckSizeDp = deckSizeDp,
-                    worldCenter = Offset(nx, ny),
-                    scale = pose.newDiscScale,
-                    clipAboveY = if (pose.newEject < 0.42f) newMouth.y - 3f else null,
-                    shaderSlot = 2,
-                )
-            }
-        }
+        // 3. New vinyl disc ejecting from rotated new sleeve mouth onto turntable center
+        VinylDropDiscLayer(
+            coverKey = run.newCoverUrl,
+            fallbackModel = newCover200,
+            coverModel = newCover600,
+            platterCenter = deckCenter,
+            platterRadius = platterRadius,
+            staticDiscAngleDeg = 0f,
+            labelAngleProvider = {
+                landingAngleProvider() + computeWeightedSpringDropPose(run.progress.value).newDiscSpinDeg
+            },
+            medalStyle = run.newMedalStyle,
+            accentColor = run.newAccentState.value,
+            secondaryColor = run.newSecondaryState.value,
+            coverWhiteness = run.newWhitenessState.floatValue,
+            lightTiltProvider = lightTiltProvider,
+            deckColors = deckColors,
+            surfaceVariant = surfaceVariant,
+            deckSizeDp = deckSizeDp,
+            fixedBackdropOriginInRoot = run.deckTopLeftInRoot,
+            freezeBackdrop = false,
+            shaderSlot = 2,
+            clipModifier = Modifier.drawWithContent {
+                val p = computeWeightedSpringDropPose(run.progress.value)
+                if (p.newEject < 0.42f) {
+                    val mouth = computeSleeveMouthWorld(run.newAnchorLocal, run.sleeveSizePx, p.newSleeveAngleDeg, p.newSleeveLift)
+                    clipRect(top = (mouth.y - 3f).coerceIn(0f, size.height)) {
+                        this@drawWithContent.drawContent()
+                    }
+                } else {
+                    drawContent()
+                }
+            },
+            transformModifier = Modifier.graphicsLayer {
+                val p = computeWeightedSpringDropPose(run.progress.value)
+                val mouth = computeSleeveMouthWorld(run.newAnchorLocal, run.sleeveSizePx, p.newSleeveAngleDeg, p.newSleeveLift)
+                val ejectClamped = p.newEject.coerceIn(0f, 1f)
+                val nx = mouth.x + (run.deckCenterLocal.x - mouth.x) * ejectClamped
+                val startY = mouth.y - run.sleeveSizePx * 0.08f
+                val ny = startY + (run.deckCenterLocal.y - startY) * p.newEject
+                translationX = nx - run.deckDiameterPx * 0.5f
+                translationY = ny - run.deckDiameterPx * 0.5f
+                scaleX = p.newDiscScale
+                scaleY = p.newDiscScale
+                // Keep 0.001f (0/255 in RGBA8) before u=0.38 so Skia warms the shader & layers on frame 0.
+                alpha = p.newDiscAlpha.coerceAtLeast(0.001f)
+            },
+        )
 
-        // 4. New sleeve jacket lifting, flicking 96°->90° CW, and closing smoothly back to 0°
-        if (pose.newSleeveAngleDeg > 0.4f || pose.newSleeveLift > 0.01f) {
-            RotatingSleeveBox(
-                coverModel = newCover200,
-                centerLocal = run.newAnchorLocal,
-                sizePx = run.sleeveSizePx,
-                sizeDp = sleeveSizeDp,
-                angleCwDeg = pose.newSleeveAngleDeg,
-                lift = pose.newSleeveLift,
-                accent = run.newAccent,
-                alpha = 1f,
-            )
-        }
+        // 4. New sleeve jacket lifting, flicking 95°->90° CW, and closing smoothly back to 0°
+        RotatingSleeveLayer(
+            fallbackModel = newCover200,
+            centerLocal = run.newAnchorLocal,
+            sizePx = run.sleeveSizePx,
+            sizeDp = sleeveSizeDp,
+            angleProvider = { computeWeightedSpringDropPose(run.progress.value).newSleeveAngleDeg },
+            liftProvider = { computeWeightedSpringDropPose(run.progress.value).newSleeveLift },
+            alphaProvider = {
+                val p = computeWeightedSpringDropPose(run.progress.value)
+                if (p.newSleeveAngleDeg > 0.4f || p.newSleeveLift > 0.01f) 1f else 0f
+            },
+            accentProvider = { run.newAccentState.value },
+        )
+    }
     }
 }
 
 @Composable
-private fun VinylDropDiscBox(
+private fun VinylDropDiscLayer(
+    coverKey: String?,
+    fallbackModel: ImageRequest?,
     coverModel: ImageRequest?,
     platterCenter: Offset,
     platterRadius: Float,
-    angleDeg: Float,
+    staticDiscAngleDeg: Float,
+    labelAngleProvider: () -> Float,
     medalStyle: DiscMedalStyle?,
     accentColor: Color,
     secondaryColor: Color,
+    coverWhiteness: Float,
+    lightTiltProvider: () -> Offset,
     deckColors: PlatterDeckColors,
     surfaceVariant: Color,
-    deckSizePx: Float,
-    deckSizeDp: androidx.compose.ui.unit.Dp,
-    worldCenter: Offset,
-    scale: Float,
-    clipAboveY: Float?,
+    deckSizeDp: Dp,
+    fixedBackdropOriginInRoot: Offset,
+    freezeBackdrop: Boolean,
     shaderSlot: Int,
+    clipModifier: Modifier,
+    transformModifier: Modifier,
 ) {
     val density = LocalDensity.current
     val activeLabelFrac = if (medalStyle != null) DISC_LABEL_RADIUS_FRAC else DISC_RING_OUTER_FRAC
     val labelDiameterDp = with(density) { (platterRadius * activeLabelFrac * 2f).toDp() }
     val labelOffsetX = with(density) { (platterCenter.x - platterRadius * activeLabelFrac).toDp() }
     val labelOffsetY = with(density) { (platterCenter.y - platterRadius * activeLabelFrac).toDp() }
-    val discModifier = Modifier
-        .size(deckSizeDp)
-        .graphicsLayer {
-            translationX = worldCenter.x - deckSizePx * 0.5f
-            translationY = worldCenter.y - deckSizePx * 0.5f
-            scaleX = scale
-            scaleY = scale
-        }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        val drawContentBlock: @Composable () -> Unit = {
-            Box(modifier = discModifier) {
-                PlatformVinylDiscSurface(
-                    platterCenter = platterCenter,
-                    platterRadius = platterRadius,
-                    platterAngleProvider = { angleDeg },
-                    medalStyle = medalStyle,
-                    lightTiltProvider = { Offset.Zero },
-                    isDark = deckColors.isDark,
-                    envColor = accentColor,
-                    envSecondaryColor = secondaryColor,
-                    coverWhiteness = 0f,
-                    translationXProvider = { worldCenter.x - deckSizePx * 0.5f },
-                    freezeBackdropProvider = { true },
-                    shaderSlot = shaderSlot,
-                    modifier = Modifier.fillMaxSize(),
+    Box(modifier = Modifier.fillMaxSize().then(clipModifier)) {
+        Box(modifier = Modifier.size(deckSizeDp).then(transformModifier)) {
+            // Static disc angle + fixed backdrop root origin stop per-frame RenderEffect/layer rebuilds during flight.
+            PlatformVinylDiscSurface(
+                platterCenter = platterCenter,
+                platterRadius = platterRadius,
+                platterAngleProvider = { staticDiscAngleDeg },
+                medalStyle = medalStyle,
+                lightTiltProvider = lightTiltProvider,
+                isDark = deckColors.isDark,
+                envColor = accentColor,
+                envSecondaryColor = secondaryColor,
+                coverWhiteness = coverWhiteness,
+                translationXProvider = { 0f },
+                freezeBackdropProvider = { freezeBackdrop },
+                fixedBackdropOriginInRoot = fixedBackdropOriginInRoot,
+                shaderSlot = shaderSlot,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .padding(start = labelOffsetX, top = labelOffsetY)
+                    .size(labelDiameterDp)
+                    .graphicsLayer {
+                        rotationZ = labelAngleProvider()
+                        shape = CircleShape
+                        clip = true
+                    }
+                    .background(surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Album,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(labelDiameterDp * 0.46f),
                 )
-                Box(
-                    modifier = Modifier
-                        .padding(start = labelOffsetX, top = labelOffsetY)
-                        .size(labelDiameterDp)
-                        .graphicsLayer {
-                            rotationZ = angleDeg
-                            shape = CircleShape
-                            clip = true
-                        }
-                        .background(surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Album,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.size(labelDiameterDp * 0.46f),
-                    )
-                    if (coverModel != null) {
+                if (fallbackModel != null) {
+                    key("fb_$coverKey") {
+                        AsyncImage(
+                            model = fallbackModel,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                if (coverModel != null) {
+                    key("full_$coverKey") {
                         AsyncImage(
                             model = coverModel,
                             contentDescription = null,
@@ -384,49 +465,34 @@ private fun VinylDropDiscBox(
                 }
             }
         }
-        if (clipAboveY != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        shape = androidx.compose.foundation.shape.GenericShape { size, _ ->
-                            addRect(Rect(0f, clipAboveY.coerceIn(0f, size.height), size.width, size.height))
-                        }
-                        clip = true
-                    },
-            ) {
-                drawContentBlock()
-            }
-        } else {
-            drawContentBlock()
-        }
     }
 }
 
 @Composable
-private fun RotatingSleeveBox(
-    coverModel: ImageRequest?,
+private fun RotatingSleeveLayer(
+    fallbackModel: ImageRequest?,
     centerLocal: Offset,
     sizePx: Float,
-    sizeDp: androidx.compose.ui.unit.Dp,
-    angleCwDeg: Float,
-    lift: Float,
-    accent: Color,
-    alpha: Float,
+    sizeDp: Dp,
+    angleProvider: () -> Float,
+    liftProvider: () -> Float,
+    alphaProvider: () -> Float,
+    accentProvider: () -> Color,
 ) {
     val cornerDp = (sizeDp * 0.14f).coerceIn(6.dp, 14.dp)
     val shape = RoundedCornerShape(cornerDp)
-    val s = 1f + 0.20f * lift
     Box(
         modifier = Modifier
             .size(sizeDp)
             .graphicsLayer {
+                val lift = liftProvider()
+                val s = 1f + 0.20f * lift
                 translationX = centerLocal.x - sizePx * 0.5f
                 translationY = centerLocal.y - sizePx * 0.5f - lift * 7f
-                rotationZ = angleCwDeg
+                rotationZ = angleProvider()
                 scaleX = s
                 scaleY = s
-                this.alpha = alpha
+                alpha = alphaProvider()
                 shadowElevation = (6.dp + (lift * 8f).dp).toPx()
                 this.shape = shape
                 clip = false
@@ -438,9 +504,9 @@ private fun RotatingSleeveBox(
                 .clip(shape)
                 .background(Color(0xFF1A2030)),
         ) {
-            if (coverModel != null) {
+            if (fallbackModel != null) {
                 AsyncImage(
-                    model = coverModel,
+                    model = fallbackModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -448,11 +514,14 @@ private fun RotatingSleeveBox(
             }
         }
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val angleCwDeg = angleProvider()
+            val a = alphaProvider()
+            if (a <= 0.01f) return@Canvas
             val strokePx = 2.6.dp.toPx()
             val inset = cornerDp.toPx() * 0.65f
-            val mouthAlpha = (0.45f + 0.52f * (angleCwDeg / 90f).coerceIn(0f, 1f)) * alpha
+            val mouthAlpha = (0.45f + 0.52f * (angleCwDeg / 90f).coerceIn(0f, 1f)) * a
             drawLine(
-                color = accent.copy(alpha = mouthAlpha),
+                color = accentProvider().copy(alpha = mouthAlpha),
                 start = Offset(size.width - strokePx * 0.4f, inset),
                 end = Offset(size.width - strokePx * 0.4f, size.height - inset),
                 strokeWidth = strokePx,

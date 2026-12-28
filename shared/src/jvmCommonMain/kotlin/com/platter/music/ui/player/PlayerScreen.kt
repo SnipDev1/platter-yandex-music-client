@@ -175,6 +175,7 @@ import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.desktopRightClick
+import com.platter.music.platform.rememberPlatformTiltLightOffset
 import com.platter.music.platform.supportsAmbientImageBlur
 import com.platter.music.ui.components.ArtistPickerDialog
 import com.platter.music.ui.components.CrossedHeartIcon
@@ -389,12 +390,13 @@ fun PlayerScreen(
     val dropEpochRef = remember { intArrayOf(0) }
     val dropJobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     val lastLiveSwipeCommitAtMsRef = remember { longArrayOf(0L) }
-    val suppressSwapUntilMsRef = remember { longArrayOf(0L) }
     val lastDropTriggerTrackIdRef = remember { arrayOf<String?>(null) }
     val lastSeenTrackSnapRef = remember {
         arrayOf<Triple<Track?, Color, Color>?>(null)
     }
     var activeSleeveDrop by remember { mutableStateOf<SleeveDropRun?>(null) }
+    var dropSuppressionActive by remember { mutableStateOf(false) }
+    val dropLightTiltState = rememberPlatformTiltLightOffset(enabled = tiltLightingEnabled)
     val latestPrimaryForDrop by rememberUpdatedState(playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary)
     val latestSecondaryForDrop by rememberUpdatedState(playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary)
     val latestDeckColorsForDrop = LocalPlatterDeckColors.current
@@ -435,39 +437,52 @@ fun PlayerScreen(
         val fallbackAnchor = Offset(deckCenterLocal.x, with(density) { 86.dp.toPx() })
         val oldAnchor = resolveAnchorLocal(oldIdx, fallbackAnchor)
         val newAnchor = resolveAnchorLocal(newIdx, fallbackAnchor)
-        val newPri = if (newTr.id == playerState.currentTrack?.id) {
-            playerState.coverPrimaryArgb?.let(::Color) ?: oldPri
-        } else {
-            oldPri
-        }
-        val newSec = if (newTr.id == playerState.currentTrack?.id) {
-            playerState.coverSecondaryArgb?.let(::Color) ?: oldSec
-        } else {
-            oldSec
+        val (newPri, newSec, newWhite) = when {
+            newTr.id == playerState.currentTrack?.id -> Triple(
+                playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary,
+                playerState.coverWhiteness,
+            )
+            newIdx != null && newIdx == playerState.nextTrackIndex() -> Triple(
+                playerState.nextCoverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                playerState.nextCoverSecondaryArgb?.let(::Color) ?: colorScheme.secondary,
+                playerState.nextCoverWhiteness,
+            )
+            newIdx != null && newIdx == playerState.prevTrackIndex() -> Triple(
+                playerState.prevCoverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                playerState.prevCoverSecondaryArgb?.let(::Color) ?: colorScheme.secondary,
+                playerState.prevCoverWhiteness,
+            )
+            else -> Triple(colorScheme.primary, colorScheme.secondary, 0f)
         }
         val epoch = ++dropEpochRef[0]
         lastDropTriggerTrackIdRef[0] = newTr.id
-        suppressSwapUntilMsRef[0] = System.currentTimeMillis() + WEIGHTED_SPRING_DROP_DURATION_MS + 350L
+        dropSuppressionActive = true
         dropJobRef[0]?.cancel()
         val run = SleeveDropRun(
             epoch = epoch,
             oldCoverUrl = oldTr.coverUrl(600),
             oldAccent = oldPri,
             oldSecondary = oldSec,
+            oldWhiteness = playerState.coverWhiteness,
             oldMedalStyle = resolveMedalStyle(oldTr),
             oldAngleDeg = deckAngleHolder[0],
             oldAnchorLocal = oldAnchor,
+            newTrackId = newTr.id,
             newCoverUrl = newTr.coverUrl(600),
             newAccent = newPri,
             newSecondary = newSec,
+            newWhiteness = newWhite,
             newMedalStyle = resolveMedalStyle(newTr),
             newAnchorLocal = newAnchor,
             sleeveSizePx = sleevePx,
             deckCenterLocal = deckCenterLocal,
+            deckTopLeftInRoot = deckCenterInRoot - Offset(deckDiameter * 0.5f, deckDiameter * 0.5f),
             deckDiameterPx = deckDiameter,
         )
         activeSleeveDrop = run
         dropJobRef[0] = playerScope.launch {
+            var completed = false
             try {
                 run.progress.animateTo(
                     targetValue = 1f,
@@ -476,10 +491,19 @@ fun PlayerScreen(
                         easing = LinearEasing,
                     ),
                 )
-            } finally {
+                completed = true
                 if (dropEpochRef[0] == epoch) {
                     activeSleeveDrop = null
                 }
+                delay(120L)
+            } finally {
+                if (dropEpochRef[0] == epoch) {
+                    activeSleeveDrop = null
+                    if (!completed) dropSuppressionActive = false
+                }
+            }
+            if (dropEpochRef[0] == epoch) {
+                dropSuppressionActive = false
             }
         }
         true
@@ -495,6 +519,21 @@ fun PlayerScreen(
 
     SideEffect {
         val cur = track
+        if (cur != null) {
+            activeSleeveDrop?.let { run ->
+                if (cur.id == run.newTrackId) {
+                    playerState.coverPrimaryArgb?.let(::Color)?.let { livePri ->
+                        if (run.newAccentState.value != livePri) run.newAccentState.value = livePri
+                    }
+                    playerState.coverSecondaryArgb?.let(::Color)?.let { liveSec ->
+                        if (run.newSecondaryState.value != liveSec) run.newSecondaryState.value = liveSec
+                    }
+                    if (kotlin.math.abs(run.newWhitenessState.floatValue - playerState.coverWhiteness) > 0.01f) {
+                        run.newWhitenessState.floatValue = playerState.coverWhiteness
+                    }
+                }
+            }
+        }
         if (cur != null && lastSeenTrackSnapRef[0]?.first?.id != cur.id) {
             val prev = lastSeenTrackSnapRef[0]
             if (uiActions.isDesktop && prev?.first != null && lastDropTriggerTrackIdRef[0] != cur.id) {
@@ -520,8 +559,7 @@ fun PlayerScreen(
         }
     }
 
-    val suppressHorizontalSwap = activeSleeveDrop != null ||
-        System.currentTimeMillis() < suppressSwapUntilMsRef[0]
+    val suppressHorizontalSwap = activeSleeveDrop != null || dropSuppressionActive
 
     val handlePrevClick: () -> Unit = {
         val prevIdx = playerState.prevTrackIndex()
@@ -1371,6 +1409,8 @@ fun PlayerScreen(
             WeightedSpringDropOverlay(
                 run = run,
                 deckColors = latestDeckColorsForDrop,
+                lightTiltProvider = { dropLightTiltState.value },
+                landingAngleProvider = { deckAngleHolder[0] },
                 modifier = Modifier.fillMaxSize().zIndex(12f),
             )
         }

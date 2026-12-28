@@ -190,6 +190,7 @@ expect fun PlatformVinylDiscSurface(
     coverWhiteness: Float = 0f,
     translationXProvider: () -> Float = { 0f },
     freezeBackdropProvider: () -> Boolean = { false },
+    fixedBackdropOriginInRoot: Offset? = null,
     shaderSlot: Int = 0,
     modifier: Modifier = Modifier,
 )

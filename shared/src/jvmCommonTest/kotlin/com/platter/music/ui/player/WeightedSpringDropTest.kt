@@ -39,9 +39,13 @@ class WeightedSpringDropTest {
         val flickPeak = (38..72).maxOf { i -> computeWeightedSpringDropPose(i / 100f).newSleeveAngleDeg }
         assertTrue("Expected sleeve CW flick overshoot >= 92 deg, got $flickPeak", flickPeak >= 92f)
 
+        val ejectStart = computeWeightedSpringDropPose(0.40f)
+        assertEquals(-110f, ejectStart.newDiscSpinDeg, 1e-2f)
+
         val end = computeWeightedSpringDropPose(1f)
         assertEquals(1f, end.newDiscAlpha, 1e-3f)
         assertTrue("Expected disc settled near 1.0, got ${end.newEject}", end.newEject in 0.96f..1.05f)
+        assertTrue("Expected label spin settled near 0 deg, got ${end.newDiscSpinDeg}", kotlin.math.abs(end.newDiscSpinDeg) < 6f)
         assertTrue("Expected sleeve closed near 0 deg, got ${end.newSleeveAngleDeg}", end.newSleeveAngleDeg < 2f)
         assertTrue("Expected halo restored near 1.0, got ${end.haloAlpha}", end.haloAlpha > 0.95f)
     }
