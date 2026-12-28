@@ -2430,7 +2430,7 @@ fun PlatterRoot(
                             !showRecap &&
                             !showHolidayRecap &&
                             activeRztTrack == null
-                        Box(modifier = Modifier.fillMaxSize().zIndex(18f)) {
+                        Box(modifier = Modifier.fillMaxSize().then(desktopStartInsetMod).zIndex(18f)) {
                             key(sheetCrate.id) {
                                 RecordCrateSheet(
                                     crate = sheetCrate,
@@ -2767,6 +2767,7 @@ fun PlatterRoot(
                                     onTakeOverRemotePlayback = app.playbackController::takeOverRemotePlayback,
                                     hideTopBarNavDuplicates = isDesktopShell,
                                     hideTopQueueCapsule = showingModalQueueSheet,
+                                    landscapeStartInset = if (isDesktopShell) desktopSidebarOffset else 0.dp,
                                     queueOpenFractionProvider = { queueOpenFractionState.floatValue },
                                     isMenuFlipping = activeMenuTrack != null && activeMenuFromDisc,
                                     menuFlipProgressProvider = {
@@ -2946,10 +2947,11 @@ fun PlatterRoot(
                                 modifier = (if (collectionRootOccluded) {
                                     Modifier
                                         .fillMaxSize()
+                                        .then(desktopStartInsetMod)
                                         .drawWithContent {}
                                         .clearAndSetSemantics { invisibleToUser() }
                                 } else {
-                                    Modifier.fillMaxSize()
+                                    Modifier.fillMaxSize().then(desktopStartInsetMod)
                                 }).graphicsLayer {
                                     val topProgress = artistRevealState.floatValue
                                     if (topProgress > 0.001f) {
@@ -3111,13 +3113,13 @@ fun PlatterRoot(
                             PlatterLayeredOverlayHost(
                                 target = openedArtistId?.let { it to openedArtistName },
                                 style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.CARD_PUSH_RIGHT,
-                                swipeToDismiss = !isDesktopShell,
+                                swipeToDismiss = !uiActions.isDesktop,
                                 verticalEnterSign = -1,
                                 verticalExitSign = 1,
                                 dimBehind = false,
                                 onProgressChanged = { artistRevealState.floatValue = it },
                                 onDismissRequest = ::popArtist,
-                                modifier = Modifier.fillMaxSize().zIndex(12f),
+                                modifier = Modifier.fillMaxSize().then(desktopStartInsetMod).zIndex(12f),
                             ) { (activeArtistId, activeArtistName), triggerDismiss ->
                                 key(activeArtistId) {
                                     Box(
@@ -3216,177 +3218,181 @@ fun PlatterRoot(
                         }
                     }
                 }
-                if (isLandscape) {
-                    VerticalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 1,
-                        userScrollEnabled = false,
-                        modifier = Modifier.fillMaxSize(),
-                        pageContent = pagerContent,
-                    )
-                } else {
-                    val pullDensity = LocalDensity.current
-                    val friendsPullThresholdPx = remember(pullDensity) { with(pullDensity) { 28.dp.toPx() } }
-                    val friendsPullMaxPx = remember(pullDensity) { with(pullDensity) { 96.dp.toPx() } }
-                    val friendsPullMinFlingPx = remember(pullDensity) { with(pullDensity) { 10.dp.toPx() } }
-                    var friendsPullPx by remember { mutableFloatStateOf(0f) }
-                    var friendsPullTriggeredHaptic by remember { mutableStateOf(false) }
-                    val friendsPullAnimPx by animateFloatAsState(
-                        targetValue = friendsPullPx,
-                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-                        label = "friendsPullOffset",
-                    )
-                    val pullEnabled = pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
-                        !showSearch &&
-                        !showSettings &&
-                        !showRecap &&
-                        !showHolidayRecap &&
-                        !showQueueSheet &&
-                        !showListeningRoom &&
-                        openedCrate == null &&
-                        openedArtistId == null &&
-                        activeMenuTrack == null &&
-                        !showWaveTuner
-                    LaunchedEffect(pullEnabled) {
-                        if (!pullEnabled) {
-                            friendsPullPx = 0f
-                            friendsPullTriggeredHaptic = false
-                        }
+                val pullDensity = LocalDensity.current
+                val friendsPullThresholdPx = remember(pullDensity) { with(pullDensity) { 28.dp.toPx() } }
+                val friendsPullMaxPx = remember(pullDensity) { with(pullDensity) { 96.dp.toPx() } }
+                val friendsPullMinFlingPx = remember(pullDensity) { with(pullDensity) { 10.dp.toPx() } }
+                var friendsPullPx by remember { mutableFloatStateOf(0f) }
+                var friendsPullTriggeredHaptic by remember { mutableStateOf(false) }
+                val friendsPullAnimPx by animateFloatAsState(
+                    targetValue = friendsPullPx,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+                    label = "friendsPullOffset",
+                )
+                val pullEnabled = !uiActions.isDesktop &&
+                    pagerState.currentPage == PlatterTab.PLAYER.ordinal &&
+                    !showSearch &&
+                    !showSettings &&
+                    !showRecap &&
+                    !showHolidayRecap &&
+                    !showQueueSheet &&
+                    !showListeningRoom &&
+                    openedCrate == null &&
+                    openedArtistId == null &&
+                    activeMenuTrack == null &&
+                    !showWaveTuner
+                LaunchedEffect(pullEnabled) {
+                    if (!pullEnabled) {
+                        friendsPullPx = 0f
+                        friendsPullTriggeredHaptic = false
                     }
-                    val latestPullEnabled by rememberUpdatedState(pullEnabled)
-                    val latestUiActions by rememberUpdatedState(uiActions)
-                    val friendsPullConnection = remember {
-                        object : NestedScrollConnection {
-                            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                                if (friendsPullPx > 0f && available.x < 0f && source == NestedScrollSource.UserInput) {
-                                    val next = (friendsPullPx + available.x).coerceAtLeast(0f)
-                                    val consumedX = next - friendsPullPx
-                                    friendsPullPx = next
-                                    if (friendsPullPx < friendsPullThresholdPx * 0.85f) {
-                                        friendsPullTriggeredHaptic = false
-                                    }
-                                    return Offset(consumedX, 0f)
-                                }
-                                return Offset.Zero
-                            }
-
-                            override fun onPostScroll(
-                                consumed: Offset,
-                                available: Offset,
-                                source: NestedScrollSource,
-                            ): Offset {
-                                if (!latestPullEnabled || source != NestedScrollSource.UserInput) {
-                                    return Offset.Zero
-                                }
-                                if (available.x > 0f) {
-                                    friendsPullPx = (friendsPullPx + available.x * 0.72f).coerceAtMost(friendsPullMaxPx)
-                                    if (!friendsPullTriggeredHaptic && friendsPullPx >= friendsPullThresholdPx) {
-                                        friendsPullTriggeredHaptic = true
-                                        latestUiActions.triggerHaptic(PlatterHaptic.TICK)
-                                        friendsPullPx = 0f
-                                        socialHubInitialTab = 0
-                                        socialInitialRoute = SocialDrawerRoute.Home
-                                        showListeningRoom = true
-                                    }
-                                    return Offset(available.x, 0f)
-                                }
-                                return Offset.Zero
-                            }
-
-                            override suspend fun onPreFling(available: Velocity): Velocity {
-                                if (friendsPullPx > 0f) {
-                                    val shouldOpen = latestPullEnabled && (
-                                        friendsPullPx >= friendsPullThresholdPx ||
-                                            (friendsPullPx > friendsPullMinFlingPx && available.x > 380f)
-                                        )
-                                    friendsPullPx = 0f
+                }
+                val latestPullEnabled by rememberUpdatedState(pullEnabled)
+                val latestUiActions by rememberUpdatedState(uiActions)
+                val friendsPullConnection = remember {
+                    object : NestedScrollConnection {
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (friendsPullPx > 0f && available.x < 0f && source == NestedScrollSource.UserInput) {
+                                val next = (friendsPullPx + available.x).coerceAtLeast(0f)
+                                val consumedX = next - friendsPullPx
+                                friendsPullPx = next
+                                if (friendsPullPx < friendsPullThresholdPx * 0.85f) {
                                     friendsPullTriggeredHaptic = false
-                                    if (shouldOpen) {
-                                        latestUiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
-                                        socialHubInitialTab = 0
-                                        socialInitialRoute = SocialDrawerRoute.Home
-                                        showListeningRoom = true
-                                        return available
-                                    }
                                 }
-                                return Velocity.Zero
+                                return Offset(consumedX, 0f)
                             }
+                            return Offset.Zero
+                        }
 
-                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        override fun onPostScroll(
+                            consumed: Offset,
+                            available: Offset,
+                            source: NestedScrollSource,
+                        ): Offset {
+                            if (!latestPullEnabled || source != NestedScrollSource.UserInput) {
+                                return Offset.Zero
+                            }
+                            if (available.x > 0f) {
+                                friendsPullPx = (friendsPullPx + available.x * 0.72f).coerceAtMost(friendsPullMaxPx)
+                                if (!friendsPullTriggeredHaptic && friendsPullPx >= friendsPullThresholdPx) {
+                                    friendsPullTriggeredHaptic = true
+                                    latestUiActions.triggerHaptic(PlatterHaptic.TICK)
+                                    friendsPullPx = 0f
+                                    socialHubInitialTab = 0
+                                    socialInitialRoute = SocialDrawerRoute.Home
+                                    showListeningRoom = true
+                                }
+                                return Offset(available.x, 0f)
+                            }
+                            return Offset.Zero
+                        }
+
+                        override suspend fun onPreFling(available: Velocity): Velocity {
+                            if (friendsPullPx > 0f) {
+                                val shouldOpen = latestPullEnabled && (
+                                    friendsPullPx >= friendsPullThresholdPx ||
+                                        (friendsPullPx > friendsPullMinFlingPx && available.x > 380f)
+                                    )
                                 friendsPullPx = 0f
                                 friendsPullTriggeredHaptic = false
-                                return super.onPostFling(consumed, available)
+                                if (shouldOpen) {
+                                    latestUiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
+                                    socialHubInitialTab = 0
+                                    socialInitialRoute = SocialDrawerRoute.Home
+                                    showListeningRoom = true
+                                    return available
+                                }
                             }
+                            return Velocity.Zero
+                        }
+
+                        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                            friendsPullPx = 0f
+                            friendsPullTriggeredHaptic = false
+                            return super.onPostFling(consumed, available)
                         }
                     }
-                    val mainPagerSnapSpec = PlatterMotion.PagerSnapSpring
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(friendsPullConnection),
-                    ) {
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (!uiActions.isDesktop) Modifier.nestedScroll(friendsPullConnection) else Modifier),
+                ) {
+                    if (isLandscape) {
+                        VerticalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 1,
+                            userScrollEnabled = !uiActions.isDesktop && !isSearchScreenVisible,
+                            flingBehavior = PagerDefaults.flingBehavior(
+                                state = pagerState,
+                                snapAnimationSpec = PlatterMotion.PagerSnapSpring,
+                            ),
+                            modifier = Modifier.fillMaxSize(),
+                            pageContent = pagerContent,
+                        )
+                    } else {
                         HorizontalPager(
                             state = pagerState,
                             beyondViewportPageCount = 1,
                             userScrollEnabled = !isSearchScreenVisible,
                             flingBehavior = PagerDefaults.flingBehavior(
                                 state = pagerState,
-                                snapAnimationSpec = mainPagerSnapSpec,
+                                snapAnimationSpec = PlatterMotion.PagerSnapSpring,
                             ),
                             modifier = Modifier.fillMaxSize(),
                             pageContent = pagerContent,
                         )
-                        if (friendsPullAnimPx > 4f) {
-                            val pullProgress = (friendsPullAnimPx / friendsPullThresholdPx).coerceIn(0f, 1f)
-                            val activeColor = if (pullProgress >= 1f) colorScheme.primary else colorScheme.onSurface
-                            val pullShape = remember { RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp) }
-                            Surface(
-                                shape = pullShape,
-                                color = Color.Transparent,
-                                shadowElevation = 0.dp,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (pullProgress >= 1f) {
-                                        colorScheme.primary.copy(alpha = 0.65f)
-                                    } else {
-                                        Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)
-                                    },
-                                ),
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .graphicsLayer {
-                                        alpha = pullProgress.coerceIn(0.15f, 1f)
-                                        translationX = (friendsPullAnimPx - friendsPullThresholdPx).coerceAtMost(12f)
-                                    }
-                                    .liquidGlass(
-                                        cornerRadius = 24.dp,
-                                        isDark = deckColors.isDark,
-                                        tint = if (pullProgress >= 1f) colorScheme.primary else navGlassTint,
-                                        strong = true,
-                                        useContentBackdrop = false,
-                                        refractionThickness = 14.dp,
-                                        dispersion = 4.2f,
-                                        shapeOverride = pullShape,
-                                    ),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChatBubbleOutline,
-                                        contentDescription = null,
-                                        tint = activeColor,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = strings.friendsDrawerSwipeHint,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = activeColor,
-                                    )
+                    }
+                    if (friendsPullAnimPx > 4f) {
+                        val pullProgress = (friendsPullAnimPx / friendsPullThresholdPx).coerceIn(0f, 1f)
+                        val activeColor = if (pullProgress >= 1f) colorScheme.primary else colorScheme.onSurface
+                        val pullShape = remember { RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp) }
+                        Surface(
+                            shape = pullShape,
+                            color = Color.Transparent,
+                            shadowElevation = 0.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                if (pullProgress >= 1f) {
+                                    colorScheme.primary.copy(alpha = 0.65f)
+                                } else {
+                                    Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f)
+                                },
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .graphicsLayer {
+                                    alpha = pullProgress.coerceIn(0.15f, 1f)
+                                    translationX = (friendsPullAnimPx - friendsPullThresholdPx).coerceAtMost(12f)
                                 }
+                                .liquidGlass(
+                                    cornerRadius = 24.dp,
+                                    isDark = deckColors.isDark,
+                                    tint = if (pullProgress >= 1f) colorScheme.primary else navGlassTint,
+                                    strong = true,
+                                    useContentBackdrop = false,
+                                    refractionThickness = 14.dp,
+                                    dispersion = 4.2f,
+                                    shapeOverride = pullShape,
+                                ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = activeColor,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = strings.friendsDrawerSwipeHint,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = activeColor,
+                                )
                             }
                         }
                     }
@@ -3925,7 +3931,6 @@ fun PlatterRoot(
                     mainPagerArea(
                         Modifier
                             .fillMaxSize()
-                            .then(desktopStartInsetMod)
                             .padding(top = desktopTitleBarInset),
                     )
                 } else if (isLandscape) {
@@ -3973,7 +3978,7 @@ fun PlatterRoot(
             PlatterLayeredOverlayHost(
                 target = if (showSearch) Unit else null,
                 style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.CARD_PUSH_RIGHT,
-                swipeToDismiss = searchBackEnabled && !isDesktopShell,
+                swipeToDismiss = searchBackEnabled && !uiActions.isDesktop,
                 verticalEnterSign = searchEnterSign.intValue,
                 verticalExitSign = searchExitSign.intValue,
                 dimBehind = false,
@@ -4087,7 +4092,7 @@ fun PlatterRoot(
             PlatterLayeredOverlayHost(
                 target = if (showSettings) Unit else null,
                 style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.CARD_PUSH_LEFT,
-                swipeToDismiss = !isDesktopShell,
+                swipeToDismiss = !uiActions.isDesktop,
                 verticalEnterSign = settingsEnterSign.intValue,
                 verticalExitSign = settingsExitSign.intValue,
                 dimBehind = false,
@@ -4546,7 +4551,7 @@ fun PlatterRoot(
         PlatterLayeredOverlayHost(
             target = if (showListeningRoom) Unit else null,
             style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.PAGER_SLIDE_LEFT,
-            swipeToDismiss = socialCanSwipeDismiss && !isDesktopShell,
+            swipeToDismiss = socialCanSwipeDismiss && !uiActions.isDesktop,
             verticalEnterSign = socialEnterSign.intValue,
             verticalExitSign = socialExitSign.intValue,
             dimBehind = false,

@@ -173,10 +173,12 @@ class PlatterNavigationStateTest {
 
     @Test
     fun shouldDismissHorizontalOverlay_handlesFlickAndDragThresholdBothWays() {
-        assertTrue(shouldDismissHorizontalOverlay(progress = 0.78f, velocityX = 0f, swipeLeft = true))
-        assertTrue(shouldDismissHorizontalOverlay(progress = 0.96f, velocityX = -500f, swipeLeft = true))
+        assertTrue(shouldDismissHorizontalOverlay(progress = 0.70f, velocityX = 0f, swipeLeft = true))
+        assertFalse(shouldDismissHorizontalOverlay(progress = 0.78f, velocityX = 0f, swipeLeft = true))
+        assertTrue(shouldDismissHorizontalOverlay(progress = 0.94f, velocityX = -600f, swipeLeft = true))
+        assertFalse(shouldDismissHorizontalOverlay(progress = 0.94f, velocityX = -400f, swipeLeft = true))
         assertFalse(shouldDismissHorizontalOverlay(progress = 0.92f, velocityX = -100f, swipeLeft = true))
-        assertTrue(shouldDismissHorizontalOverlay(progress = 0.96f, velocityX = 500f, swipeLeft = false))
+        assertTrue(shouldDismissHorizontalOverlay(progress = 0.94f, velocityX = 600f, swipeLeft = false))
     }
 
     @Test

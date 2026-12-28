@@ -904,18 +904,20 @@ fun TopArtistsSection(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Surface(
-                        onClick = onOpenRecap,
                         shape = CircleShape,
                         color = Color.Transparent,
                         shadowElevation = 0.dp,
-                        modifier = Modifier.liquidGlass(
-                            cornerRadius = 50.dp,
-                            isDark = deckColors.isDark,
-                            tint = colorScheme.primary,
-                            useContentBackdrop = false,
-                            refractionThickness = 10.dp,
-                            shapeOverride = CircleShape,
-                        ),
+                        modifier = Modifier
+                            .liquidGlass(
+                                cornerRadius = 50.dp,
+                                isDark = deckColors.isDark,
+                                tint = colorScheme.primary,
+                                useContentBackdrop = false,
+                                refractionThickness = 10.dp,
+                                shapeOverride = CircleShape,
+                            )
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenRecap),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

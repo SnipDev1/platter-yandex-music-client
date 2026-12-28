@@ -161,7 +161,7 @@ internal fun computeDiscFlyStepPx(
 ): Float {
     if (deckWidthPx <= 0f) return 0f
     return if (viewportWidthPx > deckWidthPx * 1.25f) {
-        maxOf(deckWidthPx * 1.10f, viewportWidthPx * 0.76f + deckWidthPx * 0.55f)
+        maxOf(deckWidthPx * 1.15f, viewportWidthPx * 0.92f + deckWidthPx * 0.62f)
     } else {
         deckWidthPx * 1.04f
     }
@@ -227,6 +227,10 @@ fun TurntableDeck(
     trackKey: Any? = coverUrl,
     viewportWidthPx: Float = 0f,
     swapProgressState: MutableFloatState? = null,
+    suppressSwapAnimation: Boolean = false,
+    activeDiscAlphaProvider: () -> Float = { 1f },
+    onLiveSwipeCommit: (() -> Unit)? = null,
+    currentAngleHolder: FloatArray? = null,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -323,7 +327,7 @@ fun TurntableDeck(
     val lastKnownSnapRef = remember { arrayOf(latestCurrentSnap) }
     val swapOutgoingSnapRef = remember { arrayOfNulls<SettlingDiscSnapshot>(1) }
     val swapProgress = remember { Animatable(1f) }
-    val hasPendingSwap = recordSwapEpoch > lastAnimatedSwapEpoch && recordSwapEpoch > 0 && animationsActive
+    val hasPendingSwap = !suppressSwapAnimation && recordSwapEpoch > lastAnimatedSwapEpoch && recordSwapEpoch > 0 && animationsActive
     if (shouldCaptureOutgoingSwapSnapshot(trackKey, prevTrackedKeyRef[0], recordSwapEpoch, prevSwapEpochRef[0])) {
         swapOutgoingSnapRef[0] = lastKnownSnapRef[0]
         prevTrackedKeyRef[0] = trackKey
@@ -392,6 +396,7 @@ fun TurntableDeck(
             lastSwipeCommitRef[1] = commitDirection
             settleUsesPreviousCover = true
             settleDirection = commitDirection
+            onLiveSwipeCommit?.invoke()
             if (commitDirection > 0) latestOnCommitLiveSwipeNext() else latestOnCommitLiveSwipePrev()
         } else {
             settlingOutgoingSnap = null
@@ -428,8 +433,8 @@ fun TurntableDeck(
 
     val latestLaunchSwipeSettle by rememberUpdatedState(::launchSwipeSettle)
 
-    LaunchedEffect(recordSwapEpoch, animationsActive) {
-        if (!animationsActive) {
+    LaunchedEffect(recordSwapEpoch, animationsActive, suppressSwapAnimation) {
+        if (!animationsActive || suppressSwapAnimation) {
             if (swapProgress.value < 0.999f) {
                 swapProgress.snapTo(1f)
             }
@@ -585,6 +590,9 @@ fun TurntableDeck(
                         }
                     }
                 }
+                if (currentAngleHolder != null && currentAngleHolder.isNotEmpty()) {
+                    currentAngleHolder[0] = platterAngleState.floatValue
+                }
                 lastNanos = nanos
             }
         }
@@ -645,9 +653,9 @@ fun TurntableDeck(
                             val dist = hypot(change.position.x - platterCenter.x, change.position.y - platterCenter.y)
                             val rawDelta = if (abs(change.scrollDelta.y) >= abs(change.scrollDelta.x)) change.scrollDelta.y else change.scrollDelta.x
                             if (dist <= platterRadius * 1.12f && abs(rawDelta) > 0.001f) {
-                                // Scrolling up (negative y) seeks forward +5s per notch & visibly rotates the disc.
-                                val deltaMs = (-rawDelta * 5_000f).roundToLong()
-                                platterAngleState.floatValue = normalizeAngle360(platterAngleState.floatValue - rawDelta * 36f)
+                                // Scrolling up (negative y) seeks forward +1s per notch & visibly rotates the disc.
+                                val deltaMs = (-rawDelta * 1_000f).roundToLong()
+                                platterAngleState.floatValue = normalizeAngle360(platterAngleState.floatValue - rawDelta * 12f)
                                 if (deltaMs != 0L) {
                                     onWheelSeekDeltaMs(deltaMs)
                                     change.consume()
@@ -832,25 +840,25 @@ fun TurntableDeck(
                                         dragMode = DragMode.NONE
                                         when {
                                             commitNext -> latestLaunchSwipeSettle(
-                                                (currentOffset + slideStepPx).coerceIn(0f, slideStepPx),
+                                                (currentOffset + flyStepPx).coerceIn(0f, flyStepPx),
                                                 vxPxPerSec.coerceAtMost(-snapInitVelPx),
-                                                slideStepPx,
+                                                flyStepPx,
                                                 1,
-                                                280f,
+                                                210f,
                                                 0.94f,
                                             )
                                             commitPrev -> latestLaunchSwipeSettle(
-                                                (currentOffset - slideStepPx).coerceIn(-slideStepPx, 0f),
+                                                (currentOffset - flyStepPx).coerceIn(-flyStepPx, 0f),
                                                 vxPxPerSec.coerceAtLeast(snapInitVelPx),
-                                                slideStepPx,
+                                                flyStepPx,
                                                 -1,
-                                                280f,
+                                                210f,
                                                 0.94f,
                                             )
                                             else -> latestLaunchSwipeSettle(
                                                 currentOffset,
                                                 vxPxPerSec,
-                                                slideStepPx,
+                                                flyStepPx,
                                                 0,
                                                 300f,
                                                 0.92f,
@@ -1166,6 +1174,7 @@ fun TurntableDeck(
                                 0f
                             }
                             translationX = progOffset + activeSwipePx()
+                            alpha = activeDiscAlphaProvider().coerceIn(0f, 1f)
                         },
                 ) {
                     VinylDiscVisual(

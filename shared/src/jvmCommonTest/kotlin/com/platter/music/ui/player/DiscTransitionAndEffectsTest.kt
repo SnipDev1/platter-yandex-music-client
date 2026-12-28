@@ -18,11 +18,11 @@ class DiscTransitionAndEffectsTest {
 
         // Wide PC / landscape: travels far enough to clear the full player viewport
         val pcStep = computeDiscFlyStepPx(deckWidthPx = 360f, viewportWidthPx = 1280f)
-        assertTrue("Expected off-screen PC fly step > 1170, got $pcStep", pcStep > 1280f * 0.76f + 360f * 0.5f)
-        assertEquals(1280f * 0.76f + 360f * 0.55f, pcStep, 1e-3f)
+        assertTrue("Expected off-screen PC fly step > 1350, got $pcStep", pcStep > 1280f * 0.92f + 360f * 0.5f)
+        assertEquals(1280f * 0.92f + 360f * 0.62f, pcStep, 1e-3f)
 
         val landscapeStep = computeDiscFlyStepPx(deckWidthPx = 300f, viewportWidthPx = 420f)
-        assertEquals(maxOf(300f * 1.10f, 420f * 0.76f + 300f * 0.55f), landscapeStep, 1e-3f)
+        assertEquals(maxOf(300f * 1.15f, 420f * 0.92f + 300f * 0.62f), landscapeStep, 1e-3f)
     }
 
     @Test

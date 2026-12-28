@@ -1297,9 +1297,17 @@ fun <T : Any> PlatterLayeredOverlayHost(
 
     val swipeLeft = style == PlatterOverlayStyle.CARD_PUSH_LEFT || style == PlatterOverlayStyle.PAGER_SLIDE_LEFT
     val alwaysObserveInitial = style == PlatterOverlayStyle.PAGER_SLIDE_LEFT
+    val minFriendsHorizSlopPx = remember(density) { with(density) { 20.dp.toPx() } }
     val swipeModifier = if (swipeToDismiss && onDismissRequest != null) {
-        Modifier.pointerInput(dismissThresholdPx, edgeGrabPx, swipeLeft, alwaysObserveInitial) {
-            val slop = viewConfiguration.touchSlop * 1.1f
+        Modifier.pointerInput(dismissThresholdPx, edgeGrabPx, swipeLeft, alwaysObserveInitial, minFriendsHorizSlopPx) {
+            val horizSlop = if (alwaysObserveInitial) {
+                maxOf(viewConfiguration.touchSlop * 2.2f, minFriendsHorizSlopPx)
+            } else {
+                viewConfiguration.touchSlop * 1.1f
+            }
+            val vertBailSlop = if (alwaysObserveInitial) viewConfiguration.touchSlop * 0.9f else horizSlop
+            val vertBailRatio = if (alwaysObserveInitial) 0.65f else 1.0f
+            val horizTriggerRatio = if (alwaysObserveInitial) 2.2f else 1.2f
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val fromEdge = if (swipeLeft) {
@@ -1333,8 +1341,12 @@ fun <T : Any> PlatterLayeredOverlayHost(
                     val dy = change.position.y - down.position.y
                     if (!dragging) {
                         if (!watchInitial && change.isConsumed) break
-                        if (abs(dy) > slop && abs(dy) > abs(dx)) break
-                        val triggered = if (swipeLeft) dx < -slop && -dx > abs(dy) * 1.2f else dx > slop && dx > abs(dy) * 1.2f
+                        if (abs(dy) > vertBailSlop && abs(dy) >= abs(dx) * vertBailRatio) break
+                        val triggered = if (swipeLeft) {
+                            dx < -horizSlop && -dx > abs(dy) * horizTriggerRatio
+                        } else {
+                            dx > horizSlop && dx > abs(dy) * horizTriggerRatio
+                        }
                         if (triggered) {
                             dragging = true
                             isDraggingBack = true
@@ -1418,8 +1430,8 @@ internal fun shouldDismissHorizontalOverlay(
     velocityX: Float,
     swipeLeft: Boolean,
 ): Boolean {
-    val dismissVelocity = if (swipeLeft) velocityX < -400f else velocityX > 400f
-    return progress < 0.80f || (dismissVelocity && progress < 0.985f)
+    val dismissVelocity = if (swipeLeft) velocityX < -550f else velocityX > 550f
+    return progress < 0.72f || (dismissVelocity && progress < 0.95f)
 }
 
 /**

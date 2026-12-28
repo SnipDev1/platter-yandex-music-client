@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -612,7 +613,6 @@ fun CollectionScreen(
 
                 if (sortedFriends.isEmpty()) {
                     Surface(
-                        onClick = onOpenFriendsHub,
                         shape = RoundedCornerShape(16.dp),
                         color = Color.Transparent,
                         shadowElevation = 0.dp,
@@ -625,7 +625,9 @@ fun CollectionScreen(
                                 useContentBackdrop = false,
                                 blurRadius = 0.dp,
                                 refractionThickness = 12.dp,
-                            ),
+                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onOpenFriendsHub),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -652,7 +654,6 @@ fun CollectionScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(sortedFriends, key = { "cf_${it.uid}" }, contentType = { "friendChip" }) { fr ->
                             Surface(
-                                onClick = { onOpenFriendProfile(fr) },
                                 shape = RoundedCornerShape(16.dp),
                                 color = Color.Transparent,
                                 shadowElevation = 0.dp,
@@ -665,7 +666,9 @@ fun CollectionScreen(
                                         useContentBackdrop = false,
                                         blurRadius = 0.dp,
                                         refractionThickness = 12.dp,
-                                    ),
+                                    )
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onOpenFriendProfile(fr) },
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -758,7 +761,6 @@ fun CollectionScreen(
                 SectionTitle(title = strings.playlistsSection)
                 val deckColors = LocalPlatterDeckColors.current
                 Surface(
-                    onClick = { showCreateDialog = true },
                     shape = CircleShape,
                     color = Color.Transparent,
                     shadowElevation = 0.dp,
@@ -774,7 +776,9 @@ fun CollectionScreen(
                             glareFactor = 0.24f,
                             fresnelFactor = 0.08f,
                             shapeOverride = CircleShape,
-                        ),
+                        )
+                        .clip(CircleShape)
+                        .clickable { showCreateDialog = true },
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -2222,11 +2226,13 @@ fun CollectionCard(
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                val coverHeight = 128.dp
+                val isPlaylistCard = crate.type == CrateType.USER_PLAYLIST ||
+                    crate.type == CrateType.SMART_PLAYLIST ||
+                    crate.type == CrateType.LOCAL_PLAYLIST
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(coverHeight)
+                        .then(if (isPlaylistCard) Modifier.aspectRatio(1f) else Modifier.height(128.dp))
                         .clip(coverShape)
                         .background(colorScheme.surfaceVariant.copy(alpha = 0.55f)),
                 ) {

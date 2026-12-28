@@ -981,7 +981,7 @@ internal fun DesktopSidebar(
             Spacer(modifier = Modifier.height(6.dp))
 
             DesktopSidebarItem(
-                icon = Icons.Rounded.Album,
+                icon = Icons.Rounded.PlayArrow,
                 label = strings.tabPlayer,
                 active = if (activeSection != null) activeSection == DesktopSection.PLAYER else selectedTabIndex == PlatterTab.PLAYER.ordinal && !isSearchActive,
                 expanded = expanded,

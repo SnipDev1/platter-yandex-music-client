@@ -3,6 +3,7 @@ package com.platter.music.ui.player
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -98,6 +100,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -121,6 +124,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -350,12 +354,16 @@ fun PlayerScreen(
     onQueueCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onDeckCenterChanged: ((Offset) -> Unit)? = null,
     bottomNavClearance: Dp = 0.dp,
+    landscapeStartInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val playerScope = rememberCoroutineScope()
+    val animationsActive = LocalPlatterAnimationsActive.current
     var showArtistPickerFor by remember { mutableStateOf<List<ArtistRef>?>(null) }
 
     val playbackLocked = !roomState.canControlPlayback
@@ -369,22 +377,179 @@ fun PlayerScreen(
     val holdSeekDirectionState = remember(track?.id) { mutableIntStateOf(0) }
     var buttonSwipeTrigger by remember { mutableStateOf(0 to 0) }
     val isRoomGuest = roomState.isActive && !roomState.isHost
+    val popularTrackIds = LocalPopularTrackIds.current
+
+    var playerRootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var deckCenterInRoot by remember { mutableStateOf(Offset.Unspecified) }
+    val deckDiameterPxState = remember { mutableFloatStateOf(0f) }
+    var queueCapsuleCenterInRoot by remember { mutableStateOf(Offset.Unspecified) }
+    val sleeveAnchorsInRoot = remember { HashMap<Int, Offset>() }
+    val sleeveSizePxRef = remember { floatArrayOf(0f) }
+    val deckAngleHolder = remember { floatArrayOf(0f) }
+    val dropEpochRef = remember { intArrayOf(0) }
+    val dropJobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val lastLiveSwipeCommitAtMsRef = remember { longArrayOf(0L) }
+    val suppressSwapUntilMsRef = remember { longArrayOf(0L) }
+    val lastDropTriggerTrackIdRef = remember { arrayOf<String?>(null) }
+    val lastSeenTrackSnapRef = remember {
+        arrayOf<Triple<Track?, Color, Color>?>(null)
+    }
+    var activeSleeveDrop by remember { mutableStateOf<SleeveDropRun?>(null) }
+    val latestPrimaryForDrop by rememberUpdatedState(playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary)
+    val latestSecondaryForDrop by rememberUpdatedState(playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary)
+    val latestDeckColorsForDrop = LocalPlatterDeckColors.current
+
+    val resolveMedalStyle: (Track?) -> DiscMedalStyle? = { t ->
+        t?.let {
+            resolveDiscMedalStyle(
+                isPopular = it.isPopular || popularTrackIds.contains(it.id),
+                isPersonalTop = personalTopTrackIds.contains(it.id),
+            )
+        }
+    }
+
+    val resolveAnchorLocal: (Int?, Offset) -> Offset = { idx, fallback ->
+        val raw = idx?.let { sleeveAnchorsInRoot[it] }
+        when {
+            raw != null && raw.isSpecified -> raw - playerRootOriginInRoot
+            queueCapsuleCenterInRoot.isSpecified -> queueCapsuleCenterInRoot - playerRootOriginInRoot
+            else -> fallback
+        }
+    }
+
+    val launchSleeveDrop: (Track?, Color, Color, Int?, Track?, Int?, Boolean) -> Boolean = launch@{ oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip ->
+        if (!shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip)) {
+            return@launch false
+        }
+        val deckDiameter = deckDiameterPxState.floatValue
+        if (!animationsActive || oldTr == null || newTr == null || oldTr.id == newTr.id || deckDiameter <= 10f) {
+            return@launch false
+        }
+        val deckCenterLocal = if (deckCenterInRoot.isSpecified) {
+            deckCenterInRoot - playerRootOriginInRoot
+        } else {
+            return@launch false
+        }
+        val defaultSleevePx = with(density) { (if (deckDiameter < with(density) { 260.dp.toPx() }) 52.dp else 66.dp).toPx() }
+        val sleevePx = sleeveSizePxRef[0].takeIf { it > 10f } ?: defaultSleevePx
+        val fallbackAnchor = Offset(deckCenterLocal.x, with(density) { 86.dp.toPx() })
+        val oldAnchor = resolveAnchorLocal(oldIdx, fallbackAnchor)
+        val newAnchor = resolveAnchorLocal(newIdx, fallbackAnchor)
+        val newPri = if (newTr.id == playerState.currentTrack?.id) {
+            playerState.coverPrimaryArgb?.let(::Color) ?: oldPri
+        } else {
+            oldPri
+        }
+        val newSec = if (newTr.id == playerState.currentTrack?.id) {
+            playerState.coverSecondaryArgb?.let(::Color) ?: oldSec
+        } else {
+            oldSec
+        }
+        val epoch = ++dropEpochRef[0]
+        lastDropTriggerTrackIdRef[0] = newTr.id
+        suppressSwapUntilMsRef[0] = System.currentTimeMillis() + WEIGHTED_SPRING_DROP_DURATION_MS + 350L
+        dropJobRef[0]?.cancel()
+        val run = SleeveDropRun(
+            epoch = epoch,
+            oldCoverUrl = oldTr.coverUrl(600),
+            oldAccent = oldPri,
+            oldSecondary = oldSec,
+            oldMedalStyle = resolveMedalStyle(oldTr),
+            oldAngleDeg = deckAngleHolder[0],
+            oldAnchorLocal = oldAnchor,
+            newCoverUrl = newTr.coverUrl(600),
+            newAccent = newPri,
+            newSecondary = newSec,
+            newMedalStyle = resolveMedalStyle(newTr),
+            newAnchorLocal = newAnchor,
+            sleeveSizePx = sleevePx,
+            deckCenterLocal = deckCenterLocal,
+            deckDiameterPx = deckDiameter,
+        )
+        activeSleeveDrop = run
+        dropJobRef[0] = playerScope.launch {
+            try {
+                run.progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = WEIGHTED_SPRING_DROP_DURATION_MS,
+                        easing = LinearEasing,
+                    ),
+                )
+            } finally {
+                if (dropEpochRef[0] == epoch) {
+                    activeSleeveDrop = null
+                }
+            }
+        }
+        true
+    }
+
+    val handleQueueStripSelect: (Int) -> Unit = { idx ->
+        if (!skipLocked) {
+            val targetTr = playerState.queue.getOrNull(idx)
+            launchSleeveDrop(track, latestPrimaryForDrop, latestSecondaryForDrop, playerState.currentIndex, targetTr, idx, true)
+            onSelectQueueIndex(idx)
+        }
+    }
+
+    SideEffect {
+        val cur = track
+        if (cur != null && lastSeenTrackSnapRef[0]?.first?.id != cur.id) {
+            val prev = lastSeenTrackSnapRef[0]
+            if (uiActions.isDesktop && prev?.first != null && lastDropTriggerTrackIdRef[0] != cur.id) {
+                val recentlySwiped = (System.currentTimeMillis() - lastLiveSwipeCommitAtMsRef[0]) < 900L
+                if (!recentlySwiped) {
+                    launchSleeveDrop(
+                        prev.first,
+                        prev.second,
+                        prev.third,
+                        null,
+                        cur,
+                        playerState.currentIndex,
+                        false,
+                    )
+                }
+            }
+            if (lastDropTriggerTrackIdRef[0] == cur.id) {
+                lastDropTriggerTrackIdRef[0] = null
+            }
+            lastSeenTrackSnapRef[0] = Triple(cur, latestPrimaryForDrop, latestSecondaryForDrop)
+        } else if (cur != null) {
+            lastSeenTrackSnapRef[0] = Triple(cur, latestPrimaryForDrop, latestSecondaryForDrop)
+        }
+    }
+
+    val suppressHorizontalSwap = activeSleeveDrop != null ||
+        System.currentTimeMillis() < suppressSwapUntilMsRef[0]
+
     val handlePrevClick: () -> Unit = {
-        if (!skipLocked && !isRoomGuest && playerState.prevTrackIndex() != null && positionMsFlow.value <= 4_000L) {
-            buttonSwipeTrigger = (buttonSwipeTrigger.first + 1) to -1
+        val prevIdx = playerState.prevTrackIndex()
+        if (!skipLocked && !isRoomGuest && prevIdx != null && positionMsFlow.value <= 4_000L) {
+            if (uiActions.isDesktop) {
+                launchSleeveDrop(track, latestPrimaryForDrop, latestSecondaryForDrop, playerState.currentIndex, playerState.queue.getOrNull(prevIdx), prevIdx, false)
+                onPrev()
+            } else {
+                buttonSwipeTrigger = (buttonSwipeTrigger.first + 1) to -1
+            }
         } else {
             onPrev()
         }
     }
     val handleNextClick: () -> Unit = {
-        if (!skipLocked && !isRoomGuest && playerState.nextTrackIndex() != null) {
-            buttonSwipeTrigger = (buttonSwipeTrigger.first + 1) to 1
+        val nextIdx = playerState.nextTrackIndex()
+        if (!skipLocked && !isRoomGuest && nextIdx != null) {
+            if (uiActions.isDesktop) {
+                launchSleeveDrop(track, latestPrimaryForDrop, latestSecondaryForDrop, playerState.currentIndex, playerState.queue.getOrNull(nextIdx), nextIdx, false)
+                onNext()
+            } else {
+                buttonSwipeTrigger = (buttonSwipeTrigger.first + 1) to 1
+            }
         } else {
             onNext()
         }
     }
     val isTrackLiked = track != null && likedTrackIds.contains(track.id)
-    val popularTrackIds = LocalPopularTrackIds.current
     val currentMedalStyle = if (track != null) {
         resolveDiscMedalStyle(
             isPopular = track.isPopular || popularTrackIds.contains(track.id),
@@ -453,6 +618,9 @@ fun PlayerScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                playerRootOriginInRoot = coords.boundsInRoot().topLeft
+            }
             .pointerInput(topGestureGuardPx, bottomGestureGuardPx) {
                 val triggerPx = 52.dp.toPx()
                 val slop = viewConfiguration.touchSlop
@@ -605,14 +773,19 @@ fun PlayerScreen(
         if (isLandscape) {
             val leftWeight = if (maxWidth >= 820.dp) 0.48f else 0.46f
             val desktopInlineMode = true
+            val hPad = if (compactLandscape) 10.dp else 20.dp
+            val vPad = if (compactLandscape) 4.dp else 12.dp
             val landscapePadding = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .consumeWindowInsets(PaddingValues(start = (landscapeStartInset - 58.dp).coerceAtLeast(0.dp)))
                 .displayCutoutPadding()
                 .padding(
-                    horizontal = if (compactLandscape) 10.dp else 20.dp,
-                    vertical = if (compactLandscape) 4.dp else 12.dp,
+                    start = landscapeStartInset + hPad,
+                    end = hPad,
+                    top = vPad,
+                    bottom = vPad,
                 )
             val rightPaneContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                 BoxWithConstraints(
@@ -834,7 +1007,7 @@ fun PlayerScreen(
                                     controlsLocked = queueEditLocked,
                                     hapticsEnabled = hapticsEnabled,
                                     compact = compactLandscape,
-                                    showActionsButton = !uiActions.isDesktop,
+                                    showActionsButton = uiActions.isDesktop,
                                     onOpenActions = { track?.let(onOpenTrackMenu) },
                                     onToggleLyrics = onToggleLyrics,
                                     onLongPressLyrics = onLongPressLyrics,
@@ -886,7 +1059,19 @@ fun PlayerScreen(
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
-                    onDeckCenterChanged = onDeckCenterChanged,
+                    onDeckCenterChanged = { center ->
+                        deckCenterInRoot = center
+                        onDeckCenterChanged?.invoke(center)
+                    },
+                    onDeckDiameterChanged = { dPx -> deckDiameterPxState.floatValue = dPx },
+                    suppressSwapAnimation = suppressHorizontalSwap,
+                    activeDiscAlphaProvider = { if (activeSleeveDrop != null) 0f else 1f },
+                    activeHaloMultiplierProvider = {
+                        val run = activeSleeveDrop
+                        if (run != null) computeWeightedSpringDropPose(run.progress.value).haloAlpha else 1f
+                    },
+                    onLiveSwipeCommit = { lastLiveSwipeCommitAtMsRef[0] = System.currentTimeMillis() },
+                    currentAngleHolder = deckAngleHolder,
                     menuFlipProgressProvider = menuFlipProgressProvider,
                     discBackMenuContent = discBackMenuContent,
                     swipeFractionState = swipeFractionState,
@@ -927,7 +1112,7 @@ fun PlayerScreen(
                         upcomingLocked = skipLocked,
                         queueEditLocked = queueEditLocked,
                         onOpenSearch = onOpenSearch,
-                        onSelectUpcomingIndex = onSelectQueueIndex,
+                        onSelectUpcomingIndex = handleQueueStripSelect,
                         onMoveQueueTrack = onMoveQueueTrack,
                         onExpand = expandQueueOrWave,
                         coverTint = colorScheme.primary,
@@ -938,7 +1123,14 @@ fun PlayerScreen(
                         queueOpenFractionProvider = { 0f },
                         showRoomButton = !hideTopBarNavDuplicates,
                         showSearchButton = !hideTopBarNavDuplicates,
-                        onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
+                        onCapsuleBoundsChanged = { rect ->
+                            queueCapsuleCenterInRoot = rect.center
+                            onQueueCapsuleBoundsChanged?.invoke(rect)
+                        },
+                        onSleeveAnchorChanged = { idx, center, sizePx ->
+                            sleeveAnchorsInRoot[idx] = center
+                            if (sizePx > 10f) sleeveSizePxRef[0] = sizePx
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .zIndex(3f),
@@ -996,7 +1188,7 @@ fun PlayerScreen(
                     upcomingLocked = skipLocked,
                     queueEditLocked = queueEditLocked,
                     onOpenSearch = onOpenSearch,
-                    onSelectUpcomingIndex = onSelectQueueIndex,
+                    onSelectUpcomingIndex = handleQueueStripSelect,
                     onMoveQueueTrack = onMoveQueueTrack,
                     onExpand = expandQueueOrWave,
                     coverTint = colorScheme.primary,
@@ -1008,7 +1200,14 @@ fun PlayerScreen(
                     queueOpenFractionProvider = queueOpenFractionProvider,
                     showRoomButton = !hideTopBarNavDuplicates,
                     showSearchButton = !hideTopBarNavDuplicates,
-                    onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
+                    onCapsuleBoundsChanged = { rect ->
+                        queueCapsuleCenterInRoot = rect.center
+                        onQueueCapsuleBoundsChanged?.invoke(rect)
+                    },
+                    onSleeveAnchorChanged = { idx, center, sizePx ->
+                        sleeveAnchorsInRoot[idx] = center
+                        if (sizePx > 10f) sleeveSizePxRef[0] = sizePx
+                    },
                     modifier = Modifier.zIndex(3f),
                 )
 
@@ -1063,7 +1262,19 @@ fun PlayerScreen(
                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                     onOpenTrackStats = onOpenTrackStats,
                     onCenterCoverClick = { track?.let(onOpenTrackMenu) },
-                    onDeckCenterChanged = onDeckCenterChanged,
+                    onDeckCenterChanged = { center ->
+                        deckCenterInRoot = center
+                        onDeckCenterChanged?.invoke(center)
+                    },
+                    onDeckDiameterChanged = { dPx -> deckDiameterPxState.floatValue = dPx },
+                    suppressSwapAnimation = suppressHorizontalSwap,
+                    activeDiscAlphaProvider = { if (activeSleeveDrop != null) 0f else 1f },
+                    activeHaloMultiplierProvider = {
+                        val run = activeSleeveDrop
+                        if (run != null) computeWeightedSpringDropPose(run.progress.value).haloAlpha else 1f
+                    },
+                    onLiveSwipeCommit = { lastLiveSwipeCommitAtMsRef[0] = System.currentTimeMillis() },
+                    currentAngleHolder = deckAngleHolder,
                     menuFlipProgressProvider = menuFlipProgressProvider,
                     discBackMenuContent = discBackMenuContent,
                     swipeFractionState = swipeFractionState,
@@ -1156,6 +1367,13 @@ fun PlayerScreen(
                 HolidaySnowDepthSlot(plane = 2, zIndex = 2.5f, ownerPage = 0)
             }
         }
+        activeSleeveDrop?.let { run ->
+            WeightedSpringDropOverlay(
+                run = run,
+                deckColors = latestDeckColorsForDrop,
+                modifier = Modifier.fillMaxSize().zIndex(12f),
+            )
+        }
     }
 
     showArtistPickerFor?.let { artists ->
@@ -1222,6 +1440,12 @@ private fun PlayerDeckStage(
     buttonSwipeTrigger: Pair<Int, Int> = 0 to 0,
     holdSeekDirectionProvider: () -> Int = { 0 },
     viewportWidthPx: Float = 0f,
+    onDeckDiameterChanged: ((Float) -> Unit)? = null,
+    suppressSwapAnimation: Boolean = false,
+    activeDiscAlphaProvider: () -> Float = { 1f },
+    activeHaloMultiplierProvider: () -> Float = { 1f },
+    onLiveSwipeCommit: (() -> Unit)? = null,
+    currentAngleHolder: FloatArray? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1258,7 +1482,8 @@ private fun PlayerDeckStage(
         val deckAnimationsActive = LocalPlatterAnimationsActive.current
         val swapProgressState = remember { mutableFloatStateOf(1f) }
         val deckSwipeFraction = swipeFractionState ?: remember { mutableFloatStateOf(0f) }
-        val hasPendingSwap = playerState.recordSwapEpoch > lastAnimatedSwapEpoch &&
+        val hasPendingSwap = !suppressSwapAnimation &&
+            playerState.recordSwapEpoch > lastAnimatedSwapEpoch &&
             playerState.recordSwapEpoch > 0 &&
             deckAnimationsActive
         Box(
@@ -1266,6 +1491,7 @@ private fun PlayerDeckStage(
                 .size(deckSize)
                 .onGloballyPositioned { coords ->
                     onDeckCenterChanged?.invoke(coords.boundsInRoot().center)
+                    onDeckDiameterChanged?.invoke(coords.size.width.toFloat())
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -1284,7 +1510,7 @@ private fun PlayerDeckStage(
                     computeOrbitalTransitionAlpha(
                         swipeFraction = deckSwipeFraction.floatValue,
                         swapProgress = effectiveSwap,
-                    )
+                    ) * activeHaloMultiplierProvider().coerceIn(0f, 1f)
                 },
                 modifier = Modifier
                     .requiredSize(deckSize * 1.48f)
@@ -1471,6 +1697,10 @@ private fun PlayerDeckStage(
                         shadowAlphaProvider = { computeDiscFlipHaloAlpha(menuFlipProgressProvider()) },
                         viewportWidthPx = viewportWidthPx,
                         swapProgressState = swapProgressState,
+                        suppressSwapAnimation = suppressSwapAnimation,
+                        activeDiscAlphaProvider = activeDiscAlphaProvider,
+                        onLiveSwipeCommit = onLiveSwipeCommit,
+                        currentAngleHolder = currentAngleHolder,
                         onWheelSeekDeltaMs = if (uiActions.isDesktop && !controlsLocked && playerState.durationMs > 0L) {
                             { deltaMs ->
                                 val now = System.currentTimeMillis()
@@ -2800,6 +3030,7 @@ private fun TopQueueBar(
     showRoomButton: Boolean = true,
     showSearchButton: Boolean = true,
     onCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
+    onSleeveAnchorChanged: ((Int, Offset, Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -3323,6 +3554,9 @@ private fun TopQueueBar(
                                 animateFire = animationsActive && !isRowScrolling,
                                 onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
                                 onLongPressPlayStats = { onOpenTrackStats(nextTrack) },
+                                onSleeveBoundsChanged = onSleeveAnchorChanged?.let { cb ->
+                                    { center, sizePx -> cb(idx, center, sizePx) }
+                                },
                                 onClick = {
                                     if (!upcomingLocked && draggedKey == null) {
                                         onSelectUpcomingIndex(idx)
@@ -3390,11 +3624,13 @@ private fun TopQueueUpcomingCard(
     animateFire: Boolean,
     onCyclePlayStatsPeriod: () -> Unit,
     onLongPressPlayStats: () -> Unit,
+    onSleeveBoundsChanged: ((Offset, Float) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val popularTrackIds = LocalPopularTrackIds.current
     val coverSize = if (compact) 52.dp else 66.dp
+    val coverSizePx = with(LocalDensity.current) { coverSize.toPx() }
     val isActiveLook = isCurrentPlaying || isDragging
     val scrimBase = if (isDragging) {
         androidx.compose.ui.graphics.lerp(Color.Black, colorScheme.primary, 0.35f)
@@ -3405,6 +3641,16 @@ private fun TopQueueUpcomingCard(
     Box(
         modifier = Modifier
             .width(coverSize * 1.46f)
+            .then(
+                if (onSleeveBoundsChanged != null) {
+                    Modifier.onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        onSleeveBoundsChanged(Offset(b.left + coverSizePx * 0.5f, b.center.y), coverSizePx)
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .then(
                 if (isCurrentPlaying && !isDragging) {
                     Modifier.drawWithCache {
