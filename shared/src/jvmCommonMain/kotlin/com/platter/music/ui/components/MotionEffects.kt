@@ -1229,6 +1229,9 @@ enum class PlatterOverlayStyle {
     /** Full-width side-by-side slide from left matching Player <-> Collection pager scrolling. */
     PAGER_SLIDE_LEFT,
 
+    /** Full-height vertical slide matching desktop sidebar ordering (+1 down, -1 up). */
+    VERTICAL_SLIDE,
+
     /** Island-like vertical scale/rise reveal modeled on PlayerQueueIsland. */
     ISLAND_RISE,
 }
@@ -1246,6 +1249,8 @@ fun <T : Any> PlatterLayeredOverlayHost(
     onProgressChanged: (Float) -> Unit = {},
     onDismissRequest: (() -> Unit)? = null,
     externalProgress: Animatable<Float, AnimationVector1D>? = null,
+    verticalEnterSign: Int = 1,
+    verticalExitSign: Int = 1,
     modifier: Modifier = Modifier,
     content: @Composable (value: T, triggerDismiss: () -> Unit) -> Unit,
 ) {
@@ -1380,6 +1385,13 @@ fun <T : Any> PlatterLayeredOverlayHost(
                         }
                         PlatterOverlayStyle.CARD_PUSH_LEFT, PlatterOverlayStyle.PAGER_SLIDE_LEFT -> {
                             translationX = -size.width * inv
+                            alpha = 1f
+                            clip = false
+                            shadowElevation = 0f
+                        }
+                        PlatterOverlayStyle.VERTICAL_SLIDE -> {
+                            val dir = if (target != null) -verticalEnterSign else verticalExitSign
+                            translationY = dir * size.height * inv
                             alpha = 1f
                             clip = false
                             shadowElevation = 0f

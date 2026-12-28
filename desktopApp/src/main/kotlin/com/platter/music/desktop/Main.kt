@@ -3,6 +3,8 @@ package com.platter.music.desktop
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
@@ -35,8 +36,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -88,6 +91,7 @@ import com.platter.music.platform.LocalDesktopJcefDir
 import com.platter.music.platform.LocalDesktopShortcuts
 import com.platter.music.platform.LocalDesktopTitleBarInset
 import com.platter.music.platform.LocalPlatterAnimationsActive
+import com.platter.music.platform.tryStartNativeDesktopWindowMove
 import kotlinx.coroutines.flow.MutableSharedFlow
 import com.platter.music.platform.PlaybackBackend
 import com.platter.music.platform.updateDesktopSoftwareRenderFromWindow
@@ -108,11 +112,16 @@ import java.awt.Color as AwtColor
 import java.awt.Dimension
 import java.awt.Frame
 import java.awt.Graphics2D
+import java.awt.MouseInfo
+import java.awt.Point
 import java.awt.RadialGradientPaint
 import java.awt.RenderingHints
 import java.awt.Toolkit
+import java.awt.Window
 import java.awt.geom.Ellipse2D
 import java.awt.image.BufferedImage
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -274,7 +283,8 @@ fun main(args: Array<String>) {
     )
     val mprisStarted = mprisController.start()
 
-    val mediaKeysController = if (!isLinux || !mprisStarted) {
+    // Never start JNativeHook on Linux: MPRIS2 handles media keys without XRecord pointer-grab conflicts.
+    val mediaKeysController = if (!isLinux) {
         DesktopMediaKeysController(
             scope = appScope,
             controllerProvider = { container.playbackController },
@@ -625,6 +635,7 @@ fun main(args: Array<String>) {
                 Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1117))) {
                     PlatterAppScreen(container = container)
                     DesktopTitleBar(
+                        windowState = windowState,
                         isMaximized = windowState.placement == WindowPlacement.Maximized,
                         onMinimize = { windowState.isMinimized = true },
                         onToggleMaximize = {
@@ -642,11 +653,6 @@ fun main(args: Array<String>) {
                                 quitCompletely()
                             }
                         },
-                        draggableContent = { content ->
-                            WindowDraggableArea(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                content()
-                            }
-                        },
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }
@@ -660,23 +666,93 @@ private val DESKTOP_TITLE_BAR_HEIGHT = 30.dp
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun androidx.compose.ui.window.FrameWindowScope.DesktopTitleBar(
+    windowState: androidx.compose.ui.window.WindowState,
     isMaximized: Boolean,
     onMinimize: () -> Unit,
     onToggleMaximize: () -> Unit,
     onClose: () -> Unit,
-    draggableContent: @Composable androidx.compose.foundation.layout.RowScope.(@Composable () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val latestOnToggleMax by androidx.compose.runtime.rememberUpdatedState(onToggleMaximize)
+    val latestWindowState by androidx.compose.runtime.rememberUpdatedState(windowState)
+    var lastTapUpMs by remember { mutableStateOf(0L) }
+    var lastFloatingWidth by remember { mutableIntStateOf(window.width.coerceAtLeast(480)) }
+    LaunchedEffect(windowState.placement, windowState.size) {
+        if (windowState.placement == WindowPlacement.Floating && window.width >= 420) {
+            lastFloatingWidth = window.width
+        }
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(DESKTOP_TITLE_BAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        draggableContent {
-            // Keep completely free of click handlers so WindowDraggableArea receives press & drag.
-            Box(modifier = Modifier.fillMaxSize())
-        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .pointerInput(window) {
+                    val dragSlopPx = 4.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val startMouse = MouseInfo.getPointerInfo()?.location ?: return@awaitEachGesture
+                        var startWin = window.location
+                        val pressLocalX = down.position.x
+                        val pressLocalY = down.position.y
+                        val wasMaximized = (window.extendedState and Frame.MAXIMIZED_BOTH) != 0
+                        var startedDrag = false
+                        var handedToWm = false
+                        var lastUpTime = 0L
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    lastUpTime = change.uptimeMillis
+                                    break
+                                }
+                                if (!startedDrag) {
+                                    val dx = change.position.x - pressLocalX
+                                    val dy = change.position.y - pressLocalY
+                                    if (hypot(dx, dy) < dragSlopPx) continue
+                                    startedDrag = true
+                                    change.consume()
+                                    val curScreen = MouseInfo.getPointerInfo()?.location ?: startMouse
+                                    handedToWm = tryStartNativeDesktopWindowMove(window, curScreen)
+                                    if (handedToWm) break
+                                    if (wasMaximized) {
+                                        val fracX = (pressLocalX / window.width.coerceAtLeast(1)).coerceIn(0.1f, 0.9f)
+                                        val nextX = curScreen.x - (lastFloatingWidth * fracX).roundToInt()
+                                        val nextY = (curScreen.y - pressLocalY.roundToInt()).coerceAtLeast(0)
+                                        latestWindowState.placement = WindowPlacement.Floating
+                                        window.setLocation(nextX, nextY)
+                                        startWin = Point(nextX, nextY)
+                                    }
+                                } else if (!handedToWm) {
+                                    change.consume()
+                                    val curScreen = MouseInfo.getPointerInfo()?.location ?: continue
+                                    window.setLocation(
+                                        startWin.x + (curScreen.x - startMouse.x),
+                                        startWin.y + (curScreen.y - startMouse.y),
+                                    )
+                                }
+                            }
+                        } finally {
+                            if (!startedDrag && lastUpTime > 0L) {
+                                if (lastTapUpMs > 0L && (lastUpTime - lastTapUpMs) in 1L..360L) {
+                                    lastTapUpMs = 0L
+                                    latestOnToggleMax()
+                                } else {
+                                    lastTapUpMs = lastUpTime
+                                }
+                            } else if (startedDrag) {
+                                lastTapUpMs = 0L
+                            }
+                        }
+                    }
+                },
+        )
         Row(
             modifier = Modifier.fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically,

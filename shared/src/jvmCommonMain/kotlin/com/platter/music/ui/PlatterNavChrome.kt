@@ -884,11 +884,23 @@ internal fun DraggedTracksGhostChip(
     }
 }
 
+internal enum class DesktopSection(val order: Int) {
+    PLAYER(0),
+    COLLECTION(1),
+    SEARCH(2),
+    FRIENDS(3),
+    SETTINGS(4),
+}
+
+internal fun resolveDesktopSlideDirection(from: DesktopSection, to: DesktopSection): Int =
+    if (to.order >= from.order) 1 else -1
+
 @Composable
 internal fun DesktopSidebar(
     expanded: Boolean,
     selectedTabIndex: Int,
     isSearchActive: Boolean,
+    activeSection: DesktopSection? = null,
     friendBadgeCount: Int,
     glassTint: Color,
     onToggleExpanded: () -> Unit,
@@ -968,28 +980,28 @@ internal fun DesktopSidebar(
             DesktopSidebarItem(
                 icon = Icons.Rounded.Album,
                 label = strings.tabPlayer,
-                active = selectedTabIndex == PlatterTab.PLAYER.ordinal && !isSearchActive,
+                active = if (activeSection != null) activeSection == DesktopSection.PLAYER else selectedTabIndex == PlatterTab.PLAYER.ordinal && !isSearchActive,
                 expanded = expanded,
                 onClick = { onSelectTab(PlatterTab.PLAYER.ordinal) },
             )
             DesktopSidebarItem(
                 icon = Icons.Rounded.LibraryMusic,
                 label = strings.tabCollection,
-                active = selectedTabIndex == PlatterTab.COLLECTION.ordinal && !isSearchActive,
+                active = if (activeSection != null) activeSection == DesktopSection.COLLECTION else selectedTabIndex == PlatterTab.COLLECTION.ordinal && !isSearchActive,
                 expanded = expanded,
                 onClick = { onSelectTab(PlatterTab.COLLECTION.ordinal) },
             )
             DesktopSidebarItem(
                 icon = Icons.Rounded.Search,
                 label = strings.searchDesc,
-                active = isSearchActive,
+                active = if (activeSection != null) activeSection == DesktopSection.SEARCH else isSearchActive,
                 expanded = expanded,
                 onClick = onOpenSearch,
             )
             DesktopSidebarItem(
                 icon = Icons.Rounded.Groups,
                 label = strings.friendsSectionTitle,
-                active = false,
+                active = activeSection == DesktopSection.FRIENDS,
                 expanded = expanded,
                 badgeCount = friendBadgeCount,
                 onClick = onOpenSocial,
@@ -997,7 +1009,7 @@ internal fun DesktopSidebar(
             DesktopSidebarItem(
                 icon = Icons.Rounded.Settings,
                 label = strings.settingsTitle,
-                active = false,
+                active = activeSection == DesktopSection.SETTINGS,
                 expanded = expanded,
                 onClick = onOpenSettings,
             )

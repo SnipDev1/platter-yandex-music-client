@@ -174,6 +174,7 @@ import com.platter.music.playback.RoomPermissions
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.PlatterHaptic
+import com.platter.music.ui.theme.LocalLiquidGlassDecorator
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
@@ -1648,8 +1649,11 @@ private fun UnifiedSocialRow(
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val glassDecorator = LocalLiquidGlassDecorator.current
+    val shape = RoundedCornerShape(18.dp)
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = shape,
         color = cardBg,
         border = BorderStroke(
             width = 1.dp,
@@ -1657,7 +1661,8 @@ private fun UnifiedSocialRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .then(glassDecorator?.invoke(shape, 18.dp, deckColors.isDark, false, null) ?: Modifier)
+            .clip(shape)
             .clickable(onClick = onRowClick),
     ) {
         Row(
@@ -1720,12 +1725,17 @@ private fun IncomingRequestCompactRow(
     onDecline: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val glassDecorator = LocalLiquidGlassDecorator.current
+    val shape = RoundedCornerShape(16.dp)
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         color = cardBg,
         border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(glassDecorator?.invoke(shape, 16.dp, deckColors.isDark, false, null) ?: Modifier),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
@@ -2286,14 +2296,17 @@ private fun InPlaceChatScreen(
         }
 
         // Reply Banner above Composer
+        val chatGlassDecorator = LocalLiquidGlassDecorator.current
         replyTarget?.let { rep ->
+            val repShape = RoundedCornerShape(12.dp)
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = repShape,
                 color = androidx.compose.ui.graphics.lerp(opaqueBase, colorScheme.primary, if (deckColors.isDark) 0.18f else 0.12f),
                 border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .padding(top = 6.dp)
+                    .then(chatGlassDecorator?.invoke(repShape, 12.dp, deckColors.isDark, false, null) ?: Modifier),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -2339,7 +2352,9 @@ private fun InPlaceChatScreen(
             shape = CircleShape,
             color = opaqueBase,
             border = BorderStroke(1.dp, opaqueBorder),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(chatGlassDecorator?.invoke(CircleShape, 24.dp, deckColors.isDark, false, null) ?: Modifier),
         ) {
             Row(
                 modifier = Modifier
@@ -4696,12 +4711,14 @@ private fun GlassSearchBar(
     onQueryChange: (String) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
+    val glassDecorator = LocalLiquidGlassDecorator.current
     Surface(
         shape = CircleShape,
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
-        modifier = modifier,
+        modifier = modifier.then(glassDecorator?.invoke(CircleShape, 20.dp, deckColors.isDark, false, null) ?: Modifier),
     ) {
         Row(
             modifier = Modifier
@@ -4965,12 +4982,15 @@ private fun GlassIconCircle(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val deckColors = LocalPlatterDeckColors.current
+    val glassDecorator = LocalLiquidGlassDecorator.current
     Surface(
         shape = CircleShape,
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
         modifier = modifier
             .size(sizeDp.dp)
+            .then(glassDecorator?.invoke(CircleShape, (sizeDp / 2).dp, deckColors.isDark, false, null) ?: Modifier)
             .clip(CircleShape)
             .clickable(onClick = onClick),
     ) {

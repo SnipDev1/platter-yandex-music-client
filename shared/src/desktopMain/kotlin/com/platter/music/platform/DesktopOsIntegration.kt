@@ -1,8 +1,5 @@
 package com.platter.music.platform
 
-import com.github.kwhat.jnativehook.GlobalScreen
-import com.github.kwhat.jnativehook.keyboard.NativeKeyEvent
-import com.github.kwhat.jnativehook.keyboard.NativeKeyListener
 import com.platter.music.data.local.AppPreferences
 import com.platter.music.data.update.AppUpdater
 import com.platter.music.data.update.ReleaseUpdate
@@ -24,11 +21,22 @@ import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
 import org.freedesktop.dbus.interfaces.DBusInterface
 import org.freedesktop.dbus.interfaces.Properties
 import org.freedesktop.dbus.types.Variant
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.NativeLong
+import com.sun.jna.platform.unix.X11
+import com.sun.jna.platform.win32.Kernel32
+import com.sun.jna.platform.win32.User32
+import com.sun.jna.platform.win32.WinDef
+import com.sun.jna.platform.win32.WinUser
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.GraphicsEnvironment
+import java.awt.Point
 import java.awt.Toolkit
+import java.awt.Window
+import kotlin.math.roundToInt
 import java.awt.datatransfer.StringSelection
 import java.io.BufferedReader
 import java.io.Closeable
@@ -217,9 +225,76 @@ class DesktopSingleInstance private constructor(
     }
 }
 
+private interface X11MoveExt : Library {
+    fun XUngrabPointer(display: X11.Display, time: NativeLong): Int
+    companion object {
+        val INSTANCE: X11MoveExt by lazy { Native.load("X11", X11MoveExt::class.java) }
+    }
+}
+
+private interface User32CaptureExt : Library {
+    fun ReleaseCapture(): Boolean
+    companion object {
+        val INSTANCE: User32CaptureExt by lazy { Native.load("user32", User32CaptureExt::class.java) }
+    }
+}
+
 /**
- * Global hardware media key listener via JNativeHook (Windows + X11/XWayland).
- * Safely degrades to no-op in headless or restricted Wayland environments.
+ * Hands frameless window dragging to the OS window manager (_NET_WM_MOVERESIZE on X11/XWayland,
+ * WM_NCLBUTTONDOWN/HTCAPTION on Windows) for jitter-free snapping & auto-unmaximize.
+ */
+fun tryStartNativeDesktopWindowMove(window: Window, pressScreen: Point): Boolean = runCatching {
+    val os = System.getProperty("os.name").orEmpty().lowercase()
+    when {
+        os.contains("win") -> {
+            val hwndPtr = Native.getComponentPointer(window) ?: return false
+            User32CaptureExt.INSTANCE.ReleaseCapture()
+            User32.INSTANCE.SendMessage(WinDef.HWND(hwndPtr), 0x00A1, WinDef.WPARAM(2L), WinDef.LPARAM(0L))
+            true
+        }
+        os.contains("linux") -> {
+            val winId = Native.getComponentID(window)
+            if (winId == 0L) return false
+            val x11 = X11.INSTANCE
+            val display = x11.XOpenDisplay(null) ?: return false
+            try {
+                val tx = window.graphicsConfiguration?.defaultTransform
+                val rootX = (pressScreen.x * (tx?.scaleX ?: 1.0)).roundToInt().toLong()
+                val rootY = (pressScreen.y * (tx?.scaleY ?: 1.0)).roundToInt().toLong()
+                val moveResizeAtom = x11.XInternAtom(display, "_NET_WM_MOVERESIZE", false)
+                val root = x11.XDefaultRootWindow(display)
+                val ev = X11.XEvent()
+                ev.type = 33
+                ev.setType(X11.XClientMessageEvent::class.java)
+                val msg = ev.xclient
+                msg.type = 33
+                msg.send_event = 1
+                msg.display = display
+                msg.window = X11.Window(winId)
+                msg.message_type = moveResizeAtom
+                msg.format = 32
+                msg.data.setType(Array<NativeLong>::class.java)
+                msg.data.l[0] = NativeLong(rootX)
+                msg.data.l[1] = NativeLong(rootY)
+                msg.data.l[2] = NativeLong(8L) // _NET_WM_MOVERESIZE_MOVE
+                msg.data.l[3] = NativeLong(1L) // Button1
+                msg.data.l[4] = NativeLong(2L) // source: pager/client
+                X11MoveExt.INSTANCE.XUngrabPointer(display, NativeLong(0L))
+                val mask = NativeLong((1L shl 20) or (1L shl 19))
+                x11.XSendEvent(display, root, 0, mask, ev)
+                x11.XFlush(display)
+                true
+            } finally {
+                x11.XCloseDisplay(display)
+            }
+        }
+        else -> false
+    }
+}.getOrDefault(false)
+
+/**
+ * Global hardware media key listener without mouse hooks so fullscreen games keep cursor capture.
+ * Windows uses native RegisterHotKey; Linux uses MPRIS2 D-Bus (never XRecord/JNativeHook).
  */
 class DesktopMediaKeysController(
     private val scope: CoroutineScope,
@@ -227,60 +302,73 @@ class DesktopMediaKeysController(
 ) : Closeable {
 
     private var registered = false
+    @Volatile
+    private var winThreadId = 0
 
     private val lastHandledAtMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
-    private val keyListener = object : NativeKeyListener {
-        override fun nativeKeyPressed(e: NativeKeyEvent) {
-            val ctrl = controllerProvider() ?: return
-            val now = System.currentTimeMillis()
-            val prev = lastHandledAtMs[e.keyCode] ?: 0L
-            if (now - prev < 240L) return
-            when (e.keyCode) {
-                NativeKeyEvent.VC_MEDIA_PLAY -> {
-                    lastHandledAtMs[e.keyCode] = now
-                    scope.launch { ctrl.togglePlayPause() }
-                }
-                NativeKeyEvent.VC_MEDIA_STOP -> {
-                    lastHandledAtMs[e.keyCode] = now
-                    scope.launch { ctrl.liftTonearm() }
-                }
-                NativeKeyEvent.VC_MEDIA_NEXT -> {
-                    lastHandledAtMs[e.keyCode] = now
-                    scope.launch { ctrl.skipNext() }
-                }
-                NativeKeyEvent.VC_MEDIA_PREVIOUS -> {
-                    lastHandledAtMs[e.keyCode] = now
-                    scope.launch { ctrl.skipPrevious() }
-                }
-            }
+    private fun dispatchMediaAction(code: Int) {
+        val ctrl = controllerProvider() ?: return
+        val now = System.currentTimeMillis()
+        val prev = lastHandledAtMs[code] ?: 0L
+        if (now - prev < 240L) return
+        lastHandledAtMs[code] = now
+        when (code) {
+            HOTKEY_PLAY_PAUSE -> scope.launch { ctrl.togglePlayPause() }
+            HOTKEY_STOP -> scope.launch { ctrl.liftTonearm() }
+            HOTKEY_NEXT -> scope.launch { ctrl.skipNext() }
+            HOTKEY_PREV -> scope.launch { ctrl.skipPrevious() }
         }
+    }
+
+    private companion object {
+        const val HOTKEY_PLAY_PAUSE = 1
+        const val HOTKEY_STOP = 2
+        const val HOTKEY_NEXT = 3
+        const val HOTKEY_PREV = 4
+        const val VK_MEDIA_NEXT_TRACK = 0xB0
+        const val VK_MEDIA_PREV_TRACK = 0xB1
+        const val VK_MEDIA_STOP = 0xB2
+        const val VK_MEDIA_PLAY_PAUSE = 0xB3
+        const val WM_HOTKEY = 0x0312
+        const val WM_QUIT = 0x0012
     }
 
     fun start() {
         if (registered || GraphicsEnvironment.isHeadless()) return
+        val os = System.getProperty("os.name").orEmpty().lowercase()
+        if (!os.contains("win")) return
+        registered = true
         thread(isDaemon = true, name = "platter-media-keys") {
             runCatching {
-                Logger.getLogger(GlobalScreen::class.java.`package`.name).apply {
-                    level = Level.OFF
-                    useParentHandlers = false
+                val u32 = User32.INSTANCE
+                winThreadId = Kernel32.INSTANCE.GetCurrentThreadId()
+                u32.RegisterHotKey(null, HOTKEY_PLAY_PAUSE, 0, VK_MEDIA_PLAY_PAUSE)
+                u32.RegisterHotKey(null, HOTKEY_STOP, 0, VK_MEDIA_STOP)
+                u32.RegisterHotKey(null, HOTKEY_NEXT, 0, VK_MEDIA_NEXT_TRACK)
+                u32.RegisterHotKey(null, HOTKEY_PREV, 0, VK_MEDIA_PREV_TRACK)
+                val msg = WinUser.MSG()
+                while (u32.GetMessage(msg, null, 0, 0) > 0) {
+                    if (msg.message == WM_HOTKEY) {
+                        dispatchMediaAction(msg.wParam.toInt())
+                    }
                 }
-                if (!GlobalScreen.isNativeHookRegistered()) {
-                    GlobalScreen.registerNativeHook()
-                }
-                GlobalScreen.addNativeKeyListener(keyListener)
-                registered = true
+                u32.UnregisterHotKey(null, HOTKEY_PLAY_PAUSE)
+                u32.UnregisterHotKey(null, HOTKEY_STOP)
+                u32.UnregisterHotKey(null, HOTKEY_NEXT)
+                u32.UnregisterHotKey(null, HOTKEY_PREV)
             }
+            winThreadId = 0
         }
     }
 
     override fun close() {
         if (!registered) return
         registered = false
-        runCatching {
-            GlobalScreen.removeNativeKeyListener(keyListener)
-            if (GlobalScreen.isNativeHookRegistered()) {
-                GlobalScreen.unregisterNativeHook()
+        val tid = winThreadId
+        if (tid != 0) {
+            runCatching {
+                User32.INSTANCE.PostThreadMessage(tid, WM_QUIT, WinDef.WPARAM(0L), WinDef.LPARAM(0L))
             }
         }
     }

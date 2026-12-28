@@ -447,6 +447,12 @@ fun PlatterRoot(
     val holidayRecapRevealState = remember { mutableFloatStateOf(0f) }
     val socialRevealState = remember { mutableFloatStateOf(0f) }
     val socialOverlayProgress = remember { Animatable(0f) }
+    val searchEnterSign = remember { mutableIntStateOf(1) }
+    val searchExitSign = remember { mutableIntStateOf(-1) }
+    val socialEnterSign = remember { mutableIntStateOf(1) }
+    val socialExitSign = remember { mutableIntStateOf(-1) }
+    val settingsEnterSign = remember { mutableIntStateOf(1) }
+    val settingsExitSign = remember { mutableIntStateOf(-1) }
     var pagerScrollJob by remember { mutableStateOf<Job?>(null) }
     var pagerScrollTarget by remember { mutableIntStateOf(-1) }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -2102,24 +2108,69 @@ fun PlatterRoot(
                 val isDesktopInlineQueue = uiActions.isDesktop && isLandscape
                 val showingModalQueueSheet = showingQueueSheet && !isDesktopInlineQueue
                 val activeModalSheetCrate = if (showingModalQueueSheet) playerState.activeCrate else null
+                val currentDesktopSection = when {
+                    showSettings -> DesktopSection.SETTINGS
+                    showListeningRoom -> DesktopSection.FRIENDS
+                    showSearch -> DesktopSection.SEARCH
+                    pagerState.currentPage == PlatterTab.COLLECTION.ordinal -> DesktopSection.COLLECTION
+                    else -> DesktopSection.PLAYER
+                }
+                fun prepareDesktopTransition(to: DesktopSection) {
+                    val from = currentDesktopSection
+                    if (from == to) return
+                    val dir = resolveDesktopSlideDirection(from, to)
+                    when (from) {
+                        DesktopSection.SEARCH -> searchExitSign.intValue = dir
+                        DesktopSection.FRIENDS -> socialExitSign.intValue = dir
+                        DesktopSection.SETTINGS -> settingsExitSign.intValue = dir
+                        else -> Unit
+                    }
+                    when (to) {
+                        DesktopSection.SEARCH -> searchEnterSign.intValue = dir
+                        DesktopSection.FRIENDS -> socialEnterSign.intValue = dir
+                        DesktopSection.SETTINGS -> settingsEnterSign.intValue = dir
+                        else -> Unit
+                    }
+                }
                 val desktopShortcuts = LocalDesktopShortcuts.current
                 LaunchedEffect(desktopShortcuts) {
                     desktopShortcuts?.collect { action ->
                         when (action) {
                             DesktopShortcutAction.OPEN_SEARCH -> {
+                                prepareDesktopTransition(DesktopSection.SEARCH)
                                 openedCrate = null
                                 artistStack = emptyList()
                                 activeAllAlbumsRequest = null
+                                showListeningRoom = false
+                                showSettings = false
                                 showSearch = true
                             }
                             DesktopShortcutAction.TAB_PLAYER -> {
+                                prepareDesktopTransition(DesktopSection.PLAYER)
+                                showSearch = false
+                                showListeningRoom = false
+                                showSettings = false
                                 pagerState.animateScrollToPage(PlatterTab.PLAYER.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                             }
                             DesktopShortcutAction.TAB_COLLECTION -> {
+                                prepareDesktopTransition(DesktopSection.COLLECTION)
+                                showSearch = false
+                                showListeningRoom = false
+                                showSettings = false
                                 pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
                             }
                             DesktopShortcutAction.OPEN_SETTINGS -> {
-                                showSettings = !showSettings
+                                val nextOpen = !showSettings
+                                prepareDesktopTransition(
+                                    if (nextOpen) DesktopSection.SETTINGS
+                                    else if (pagerState.currentPage == PlatterTab.COLLECTION.ordinal) DesktopSection.COLLECTION
+                                    else DesktopSection.PLAYER,
+                                )
+                                if (nextOpen) {
+                                    showSearch = false
+                                    showListeningRoom = false
+                                }
+                                showSettings = nextOpen
                             }
                             DesktopShortcutAction.TOGGLE_QUEUE -> {
                                 showQueueSheet = !showQueueSheet
@@ -2600,14 +2651,20 @@ fun PlatterRoot(
                                     roomState = roomState,
                                     friendBadgeCount = friendsState.badgeCount,
                                     onOpenRoom = {
+                                        prepareDesktopTransition(DesktopSection.FRIENDS)
+                                        showSearch = false
+                                        showSettings = false
                                         socialHubInitialTab = if (roomState.isActive) 1 else 0
                                         socialInitialRoute = SocialDrawerRoute.Home
                                         showListeningRoom = true
                                     },
                                     onOpenSearch = {
+                                        prepareDesktopTransition(DesktopSection.SEARCH)
                                         openedCrate = null
                                         artistStack = emptyList()
                                         activeAllAlbumsRequest = null
+                                        showListeningRoom = false
+                                        showSettings = false
                                         showSearch = true
                                     },
                                     audioEnergyProvider = energyProvider,
@@ -2875,7 +2932,13 @@ fun PlatterRoot(
                                 }).graphicsLayer {
                                     val topProgress = artistRevealState.floatValue
                                     if (topProgress > 0.001f) {
-                                        translationX = -size.width * topProgress
+                                        if (isDesktopShell) {
+                                            translationX = 0f
+                                            translationY = size.height * topProgress
+                                        } else {
+                                            translationX = -size.width * topProgress
+                                            translationY = 0f
+                                        }
                                     }
                                     scaleX = 1f
                                     scaleY = 1f
@@ -3026,8 +3089,10 @@ fun PlatterRoot(
                             }
                             PlatterLayeredOverlayHost(
                                 target = openedArtistId?.let { it to openedArtistName },
-                                style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
-                                swipeToDismiss = true,
+                                style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.CARD_PUSH_RIGHT,
+                                swipeToDismiss = !isDesktopShell,
+                                verticalEnterSign = 1,
+                                verticalExitSign = -1,
                                 dimBehind = false,
                                 onProgressChanged = { artistRevealState.floatValue = it },
                                 onDismissRequest = ::popArtist,
@@ -3135,6 +3200,7 @@ fun PlatterRoot(
                         state = pagerState,
                         beyondViewportPageCount = 1,
                         userScrollEnabled = false,
+                        reverseLayout = uiActions.isDesktop,
                         modifier = Modifier.fillMaxSize(),
                         pageContent = pagerContent,
                     )
@@ -3750,7 +3816,7 @@ fun PlatterRoot(
                     val auroraFallbackPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
                     val auroraFallbackSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
                     LivingLightAuroraBackground(
-                        isPlaying = playerState.isPlaying && !isSocialSettled,
+                        isPlaying = playerState.isPlaying,
                         rhythmProvider = rhythmProvider,
                         originPxProvider = discOriginPxProvider,
                         primaryColor = auroraFallbackPrimary,
@@ -3794,10 +3860,10 @@ fun PlatterRoot(
             }
 
             PlatterHolidayAmbientLayers(
-                enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings && !mainAreaOccluded && !socialOccluded,
+                enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings && !mainAreaOccluded,
                 isDark = deckColors.isDark,
                 isLandscape = isLandscape,
-                animationsActive = LocalPlatterAnimationsActive.current && !mainAreaOccluded && !socialOccluded,
+                animationsActive = LocalPlatterAnimationsActive.current && !mainAreaOccluded,
                 isPlaying = playerState.isPlaying,
                 rhythmProvider = rhythmProvider,
                 likeBlizzardEpoch = likeBlizzardEpoch,
@@ -3813,9 +3879,24 @@ fun PlatterRoot(
                 } else {
                     Modifier.fillMaxSize()
                 }).graphicsLayer {
-                    val leftPushP = maxOf(socialOverlayProgress.value, settingsRevealState.floatValue)
-                    val rightPushP = maxOf(effectiveSearchReveal, rztRevealState.floatValue)
-                    translationX = size.width * (leftPushP - rightPushP)
+                    if (isDesktopShell) {
+                        val socialP = socialOverlayProgress.value
+                        val settingsP = settingsRevealState.floatValue
+                        val searchP = effectiveSearchReveal
+                        val overlayP = maxOf(socialP, settingsP, searchP)
+                        val mainDir = when {
+                            settingsP >= socialP && settingsP >= searchP -> if (showSettings) settingsEnterSign.intValue else -settingsExitSign.intValue
+                            socialP >= searchP -> if (showListeningRoom) socialEnterSign.intValue else -socialExitSign.intValue
+                            else -> if (showSearch) searchEnterSign.intValue else -searchExitSign.intValue
+                        }
+                        translationX = 0f
+                        translationY = size.height * overlayP * mainDir
+                    } else {
+                        val leftPushP = maxOf(socialOverlayProgress.value, settingsRevealState.floatValue)
+                        val rightPushP = maxOf(effectiveSearchReveal, rztRevealState.floatValue)
+                        translationX = size.width * (leftPushP - rightPushP)
+                        translationY = 0f
+                    }
                     scaleX = 1f
                     scaleY = 1f
                 },
@@ -3870,12 +3951,25 @@ fun PlatterRoot(
             PlatformBackHandler(enabled = searchBackEnabled) { showSearch = false }
             PlatterLayeredOverlayHost(
                 target = if (showSearch) Unit else null,
-                style = PlatterOverlayStyle.CARD_PUSH_RIGHT,
-                swipeToDismiss = searchBackEnabled,
+                style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.CARD_PUSH_RIGHT,
+                swipeToDismiss = searchBackEnabled && !isDesktopShell,
+                verticalEnterSign = searchEnterSign.intValue,
+                verticalExitSign = searchExitSign.intValue,
                 dimBehind = false,
                 onProgressChanged = { searchRevealState.floatValue = it },
-                onDismissRequest = { showSearch = false },
-                modifier = Modifier.fillMaxSize().zIndex(24f),
+                onDismissRequest = {
+                    if (isDesktopShell) {
+                        prepareDesktopTransition(
+                            if (pagerState.currentPage == PlatterTab.COLLECTION.ordinal) DesktopSection.COLLECTION
+                            else DesktopSection.PLAYER,
+                        )
+                    }
+                    showSearch = false
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = if (isDesktopShell) 58.dp else 0.dp)
+                    .zIndex(24f),
             ) { _, triggerDismiss ->
                 Box(
                     modifier = (if (searchCoveredBySubpage) {
@@ -3968,15 +4062,28 @@ fun PlatterRoot(
                 }
             }
 
-            // Fullscreen Settings Page overlay slides left-to-right over the app
+            // Fullscreen Settings Page overlay slides left-to-right on mobile, vertically on desktop
             PlatterLayeredOverlayHost(
                 target = if (showSettings) Unit else null,
-                style = PlatterOverlayStyle.CARD_PUSH_LEFT,
-                swipeToDismiss = true,
+                style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.CARD_PUSH_LEFT,
+                swipeToDismiss = !isDesktopShell,
+                verticalEnterSign = settingsEnterSign.intValue,
+                verticalExitSign = settingsExitSign.intValue,
                 dimBehind = false,
                 onProgressChanged = { settingsRevealState.floatValue = it },
-                onDismissRequest = { showSettings = false },
-                modifier = Modifier.fillMaxSize().zIndex(28f),
+                onDismissRequest = {
+                    if (isDesktopShell) {
+                        prepareDesktopTransition(
+                            if (pagerState.currentPage == PlatterTab.COLLECTION.ordinal) DesktopSection.COLLECTION
+                            else DesktopSection.PLAYER,
+                        )
+                    }
+                    showSettings = false
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = if (isDesktopShell) 58.dp else 0.dp)
+                    .zIndex(28f),
             ) { _, triggerDismiss ->
                 PlatterSettingsOverlay(
                     app = app,
@@ -4019,13 +4126,13 @@ fun PlatterRoot(
 
         }
 
-        if (isDesktopShell && !showSettings && !showRecap && !showHolidayRecap && activeRztTrack == null) {
+        if (isDesktopShell && !showRecap && !showHolidayRecap && activeRztTrack == null) {
             if (desktopSidebarExpanded) {
                 PlatformBackHandler(enabled = true) { desktopSidebarExpanded = false }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(14f)
+                        .zIndex(30f)
                         .background(Color.Black.copy(alpha = if (deckColors.isDark) 0.24f else 0.10f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -4038,37 +4145,48 @@ fun PlatterRoot(
                 expanded = desktopSidebarExpanded,
                 selectedTabIndex = pagerState.currentPage,
                 isSearchActive = isSearchScreenVisible,
+                activeSection = currentDesktopSection,
                 friendBadgeCount = friendsState.badgeCount,
                 glassTint = navGlassTint,
                 onToggleExpanded = { desktopSidebarExpanded = !desktopSidebarExpanded },
                 onSelectTab = { idx ->
                     desktopSidebarExpanded = false
+                    val next = if (idx == PlatterTab.COLLECTION.ordinal) DesktopSection.COLLECTION else DesktopSection.PLAYER
+                    prepareDesktopTransition(next)
+                    showSearch = false
+                    showListeningRoom = false
+                    showSettings = false
                     navigateToTab(idx)
                 },
                 onOpenSearch = {
                     desktopSidebarExpanded = false
+                    prepareDesktopTransition(DesktopSection.SEARCH)
                     openedCrate = null
                     artistStack = emptyList()
                     activeAllAlbumsRequest = null
+                    showListeningRoom = false
+                    showSettings = false
                     showSearch = true
                 },
                 onOpenSocial = {
                     desktopSidebarExpanded = false
+                    prepareDesktopTransition(DesktopSection.FRIENDS)
                     showSearch = false
+                    showSettings = false
                     socialHubInitialTab = if (roomState.isActive) 1 else 0
                     socialInitialRoute = SocialDrawerRoute.Home
                     showListeningRoom = true
                 },
                 onOpenSettings = {
                     desktopSidebarExpanded = false
+                    prepareDesktopTransition(DesktopSection.SETTINGS)
+                    showSearch = false
+                    showListeningRoom = false
                     showSettings = true
                 },
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .zIndex(15f)
-                    .graphicsLayer {
-                        translationX = rootBoundsWidthRef.value * socialOverlayProgress.value
-                    },
+                    .zIndex(31f),
             )
         }
 
@@ -4405,12 +4523,20 @@ fun PlatterRoot(
 
         PlatterLayeredOverlayHost(
             target = if (showListeningRoom) Unit else null,
-            style = PlatterOverlayStyle.PAGER_SLIDE_LEFT,
-            swipeToDismiss = socialCanSwipeDismiss,
+            style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.PAGER_SLIDE_LEFT,
+            swipeToDismiss = socialCanSwipeDismiss && !isDesktopShell,
+            verticalEnterSign = socialEnterSign.intValue,
+            verticalExitSign = socialExitSign.intValue,
             dimBehind = false,
             onProgressChanged = { socialRevealState.floatValue = it },
             externalProgress = socialOverlayProgress,
             onDismissRequest = {
+                if (isDesktopShell) {
+                    prepareDesktopTransition(
+                        if (pagerState.currentPage == PlatterTab.COLLECTION.ordinal) DesktopSection.COLLECTION
+                        else DesktopSection.PLAYER,
+                    )
+                }
                 socialDrawerSettled = false
                 showListeningRoom = false
                 socialInitialRoute = SocialDrawerRoute.Home
@@ -4418,7 +4544,10 @@ fun PlatterRoot(
                 roomPrefillCode = null
                 friendPrefillCode = null
             },
-            modifier = Modifier.fillMaxSize().zIndex(27f),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = if (isDesktopShell) 58.dp else 0.dp)
+                .zIndex(27f),
         ) { _, triggerDismiss ->
             Box(modifier = Modifier.fillMaxSize().padding(top = desktopTitleBarInset)) {
             PlatterSocialHubHost(
@@ -4457,6 +4586,16 @@ fun PlatterRoot(
                     onHomeRouteChanged = { onHome -> socialCanSwipeDismiss = onHome },
                     onDismiss = triggerDismiss,
                 )
+            PlatterHolidayTopGarland(
+                enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings,
+                isDark = deckColors.isDark,
+                isLandscape = isLandscape,
+                statusTopDp = statusTop,
+                animationsActive = LocalPlatterAnimationsActive.current,
+                isPlaying = playerState.isPlaying,
+                rhythmProvider = rhythmProvider,
+                modifier = Modifier.align(Alignment.TopCenter).zIndex(32f),
+            )
             }
         }
 
