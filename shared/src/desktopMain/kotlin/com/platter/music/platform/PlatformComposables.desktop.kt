@@ -999,8 +999,11 @@ actual fun PlatformVinylDiscSurface(
         if (canRefract && rfBuilder != null) {
             val backdrop = activeBackdrop!!
             val version = backdrop.frameVersion
-            val dx = (fixedBackdropOriginInRoot?.x ?: (discBasePos.x + latestTranslationX())) - backdrop.rootPosition.x
-            val dy = (fixedBackdropOriginInRoot?.y ?: discBasePos.y) - backdrop.rootPosition.y
+            // Sample backdrop at the resting deck origin (never shifted by swipe translationX) so off-screen discs never bake a vertical edge seam.
+            val dx = ((fixedBackdropOriginInRoot?.x ?: discBasePos.x) - backdrop.rootPosition.x)
+                .coerceIn(0f, (backdrop.layer.size.width - w).coerceAtLeast(0).toFloat())
+            val dy = ((fixedBackdropOriginInRoot?.y ?: discBasePos.y) - backdrop.rootPosition.y)
+                .coerceIn(0f, (backdrop.layer.size.height - h).coerceAtLeast(0).toFloat())
             val geomChanged = cacheInt[1] != w ||
                 cacheInt[2] != h ||
                 kotlin.math.abs(dx - cachePos[0]) > 2.5f ||

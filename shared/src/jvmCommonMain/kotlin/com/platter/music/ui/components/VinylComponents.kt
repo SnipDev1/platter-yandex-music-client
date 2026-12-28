@@ -1,8 +1,10 @@
 package com.platter.music.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -84,6 +87,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import com.platter.music.ui.theme.LocalPlatterLiveAccentProvider
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -733,15 +737,41 @@ fun VinylTrackCover(
         }
 
         // Square jacket on the left
+        val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+        val activeBorderMix by animateFloatAsState(
+            targetValue = if (isActive) 1f else 0f,
+            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+            label = "vinylCoverBorderMix",
+        )
+        val inactiveBorderColor = colorScheme.outline.copy(alpha = 0.6f)
+        val fallbackPrimaryColor = colorScheme.primary
         Surface(
-            modifier = Modifier.size(size),
+            modifier = Modifier
+                .size(size)
+                .drawWithContent {
+                    drawContent()
+                    // Read live accent only when active so inactive list rows never redraw on cover shifts.
+                    val mix = activeBorderMix
+                    val borderColor = if (mix > 0.005f) {
+                        val activeCol = liveAccentProvider?.invoke()?.primary ?: fallbackPrimaryColor
+                        lerp(inactiveBorderColor, activeCol, mix)
+                    } else {
+                        inactiveBorderColor
+                    }
+                    val strokeW = (0.6.dp + 0.4.dp * mix).toPx()
+                    val inset = strokeW * 0.5f
+                    val cr = (3.dp.toPx() - inset).coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = borderColor,
+                        topLeft = Offset(inset, inset),
+                        size = Size(this.size.width - strokeW, this.size.height - strokeW),
+                        cornerRadius = CornerRadius(cr, cr),
+                        style = Stroke(width = strokeW),
+                    )
+                },
             shape = RoundedCornerShape(3.dp),
             color = colorScheme.surfaceVariant,
             shadowElevation = if (isActive) 5.dp else 0.dp,
-            border = BorderStroke(
-                width = if (isActive) 1.dp else 0.6.dp,
-                color = if (isActive) colorScheme.primary else colorScheme.outline.copy(alpha = 0.6f),
-            ),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (sharedPainter != null) {

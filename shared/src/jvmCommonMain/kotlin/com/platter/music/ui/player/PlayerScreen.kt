@@ -424,7 +424,7 @@ fun PlayerScreen(
     }
 
     val buildAndRunSleeveDrop: (Track?, Color, Color, Int?, Track?, Int?, Boolean, Int) -> Boolean = launch@{ oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip, epoch ->
-        if (!shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip)) {
+        if (!WEIGHTED_SPRING_DROP_ENABLED || !shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip)) {
             return@launch false
         }
         val deckDiameter = deckDiameterPxState.floatValue
@@ -514,7 +514,7 @@ fun PlayerScreen(
     }
 
     val launchSleeveDrop: (Track?, Color, Color, Int?, Track?, Int?, Boolean) -> Boolean = launch@{ oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip ->
-        if (!shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip)) {
+        if (!WEIGHTED_SPRING_DROP_ENABLED || !shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip)) {
             return@launch false
         }
         val deckDiameter = deckDiameterPxState.floatValue
@@ -535,7 +535,8 @@ fun PlayerScreen(
     // Center the queue strip first so both rotating sleeves stay locked to their final positions with zero overlap.
     val launchCenteredSleeveDropAndCommit: (Track?, Color, Color, Int?, Track?, Int?, Boolean, () -> Unit) -> Unit = launchCentered@{ oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip, commitSwitch ->
         val deckDiameter = deckDiameterPxState.floatValue
-        val canDrop = shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip) &&
+        val canDrop = WEIGHTED_SPRING_DROP_ENABLED &&
+            shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip) &&
             animationsActive &&
             oldTr != null &&
             newTr != null &&
@@ -607,7 +608,7 @@ fun PlayerScreen(
                 }
             }
         }
-        if (cur != null && lastSeenTrackSnapRef[0]?.first?.id != cur.id) {
+        if (WEIGHTED_SPRING_DROP_ENABLED && cur != null && lastSeenTrackSnapRef[0]?.first?.id != cur.id) {
             val prev = lastSeenTrackSnapRef[0]
             if (uiActions.isDesktop && prev?.first != null && lastDropTriggerTrackIdRef[0] != cur.id) {
                 val recentlySwiped = (System.currentTimeMillis() - lastLiveSwipeCommitAtMsRef[0]) < 900L
@@ -632,12 +633,12 @@ fun PlayerScreen(
         }
     }
 
-    val suppressHorizontalSwap = activeSleeveDrop != null || dropSuppressionActive
+    val suppressHorizontalSwap = WEIGHTED_SPRING_DROP_ENABLED && (activeSleeveDrop != null || dropSuppressionActive)
 
     val handlePrevClick: () -> Unit = {
         val prevIdx = playerState.prevTrackIndex()
         if (!skipLocked && !isRoomGuest && prevIdx != null && positionMsFlow.value <= 4_000L) {
-            if (uiActions.isDesktop) {
+            if (WEIGHTED_SPRING_DROP_ENABLED && uiActions.isDesktop) {
                 launchCenteredSleeveDropAndCommit(
                     track,
                     latestPrimaryForDrop,
@@ -658,7 +659,7 @@ fun PlayerScreen(
     val handleNextClick: () -> Unit = {
         val nextIdx = playerState.nextTrackIndex()
         if (!skipLocked && !isRoomGuest && nextIdx != null) {
-            if (uiActions.isDesktop) {
+            if (WEIGHTED_SPRING_DROP_ENABLED && uiActions.isDesktop) {
                 launchCenteredSleeveDropAndCommit(
                     track,
                     latestPrimaryForDrop,
@@ -1498,14 +1499,16 @@ fun PlayerScreen(
                 HolidaySnowDepthSlot(plane = 2, zIndex = 2.5f, ownerPage = 0)
             }
         }
-        activeSleeveDrop?.let { run ->
-            WeightedSpringDropOverlay(
-                run = run,
-                deckColors = latestDeckColorsForDrop,
-                lightTiltProvider = { dropLightTiltState.value },
-                landingAngleProvider = { deckAngleHolder[0] },
-                modifier = Modifier.fillMaxSize().zIndex(12f),
-            )
+        if (WEIGHTED_SPRING_DROP_ENABLED) {
+            activeSleeveDrop?.let { run ->
+                WeightedSpringDropOverlay(
+                    run = run,
+                    deckColors = latestDeckColorsForDrop,
+                    lightTiltProvider = { dropLightTiltState.value },
+                    landingAngleProvider = { deckAngleHolder[0] },
+                    modifier = Modifier.fillMaxSize().zIndex(12f),
+                )
+            }
         }
     }
 
@@ -3795,6 +3798,12 @@ private fun TopQueueUpcomingCard(
         Color.Black
     }
     val glowTint = colorScheme.primary
+    val liveAccentProvider = LocalPlatterLiveAccentProvider.current
+    val activeGlowMix by animateFloatAsState(
+        targetValue = if (isCurrentPlaying && !isDragging) 1f else 0f,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "queueCardGlowMix",
+    )
     Box(
         modifier = Modifier
             .width(coverSize * 1.46f)
@@ -3809,23 +3818,29 @@ private fun TopQueueUpcomingCard(
                 },
             )
             .then(
-                if (isCurrentPlaying && !isDragging) {
+                if (activeGlowMix > 0.005f) {
                     Modifier.drawWithCache {
                         val center = Offset(size.width * 0.44f, size.height * 0.50f)
                         val maxRadius = size.height * 0.72f
-                        val glowBrush = Brush.radialGradient(
-                            0.0f to glowTint.copy(alpha = 0.44f),
-                            0.52f to glowTint.copy(alpha = 0.19f),
-                            1.0f to Color.Transparent,
-                            center = center,
-                            radius = maxRadius,
-                        )
+                        var cachedColor = Color.Unspecified
+                        var cachedBrush: Brush? = null
                         onDrawBehind {
+                            val liveColor = liveAccentProvider?.invoke()?.primary ?: glowTint
+                            if (cachedBrush == null || cachedColor != liveColor) {
+                                cachedColor = liveColor
+                                cachedBrush = Brush.radialGradient(
+                                    0.0f to liveColor.copy(alpha = 0.44f),
+                                    0.52f to liveColor.copy(alpha = 0.19f),
+                                    1.0f to Color.Transparent,
+                                    center = center,
+                                    radius = maxRadius,
+                                )
+                            }
                             val energy = audioEnergyProvider().coerceIn(0f, 1f)
                             val radius = size.height * (0.64f + energy * 0.08f)
-                            val glowAlpha = (0.58f + energy * 0.42f).coerceIn(0f, 1f)
+                            val glowAlpha = (0.58f + energy * 0.42f).coerceIn(0f, 1f) * activeGlowMix
                             drawCircle(
-                                brush = glowBrush,
+                                brush = cachedBrush!!,
                                 radius = radius,
                                 center = center,
                                 alpha = glowAlpha,

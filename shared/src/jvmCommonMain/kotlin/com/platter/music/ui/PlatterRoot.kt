@@ -1981,7 +1981,7 @@ fun PlatterRoot(
         !showHolidayRecap
     var snowIsLandscape by remember { mutableStateOf(false) }
     val holidayGlassDecorator = rememberProductionHolidayGlassDecorator(enabled = holidayUiActive)
-    val holidaySnowOverlaysBlocked = showSettings || showRecap || showHolidayRecap ||
+    val holidaySnowOverlaysBlocked = showRecap || showHolidayRecap ||
         activeRztTrack != null
     val holidaySnowState = rememberHolidaySnowfallState(
         enabled = holidayUiActive && !holidaySnowOverlaysBlocked,
@@ -3432,12 +3432,12 @@ fun PlatterRoot(
         ) {
             val searchCoveredBySubpage = openedArtistId != null || openedCrate != null || activeAllAlbumsRequest != null
             val effectiveSearchReveal = if (searchCoveredBySubpage) 0f else searchRevealState.floatValue
-            val mainAreaOccluded = settingsRevealState.floatValue >= 0.999f ||
-                recapRevealState.floatValue >= 0.999f ||
+            val mainAreaOccluded = recapRevealState.floatValue >= 0.999f ||
                 holidayRecapRevealState.floatValue >= 0.999f ||
-                rztRevealState.floatValue >= 0.999f ||
+                rztRevealState.floatValue >= 0.999f
+            val socialOccluded = socialRevealState.floatValue >= 0.999f ||
+                settingsRevealState.floatValue >= 0.999f ||
                 effectiveSearchReveal >= 0.999f
-            val socialOccluded = socialRevealState.floatValue >= 0.999f
             val visibleAmbientUrls = remember(curAmbientUrl, prevAmbientUrl, nextAmbientUrl) {
                 listOfNotNull(curAmbientUrl, prevAmbientUrl, nextAmbientUrl).distinct()
             }
@@ -3885,7 +3885,7 @@ fun PlatterRoot(
             }
 
             PlatterHolidayAmbientLayers(
-                enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings && !mainAreaOccluded,
+                enabled = holidayUiActive && !showRecap && !showHolidayRecap && !mainAreaOccluded,
                 isDark = deckColors.isDark,
                 isLandscape = isLandscape,
                 animationsActive = LocalPlatterAnimationsActive.current && !mainAreaOccluded,
@@ -4011,17 +4011,6 @@ fun PlatterRoot(
                         onClick = {},
                     ),
                 ) {
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(colorScheme.background)
-                            .drawBehind {
-                                if (bgBackdrop.isReady) {
-                                    drawLayer(bgBackdrop.layer)
-                                }
-                            }
-                            .background(Color.Black.copy(alpha = 0.24f)),
-                    )
                     Box(modifier = Modifier.fillMaxSize().padding(top = desktopTitleBarInset)) {
                     SearchScreen(
                         results = searchResults,
@@ -5717,7 +5706,6 @@ private fun PlatterSettingsOverlay(
 
     PlatformBackHandler(onBack = onDismiss)
     val offlineBytes by app.offlineManager.totalOfflineBytes.collectAsStateWithLifecycle(initialValue = 0L)
-    val settingsScrollBackdrop = rememberLiquidGlassBackdrop()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -5727,24 +5715,7 @@ private fun PlatterSettingsOverlay(
                 onClick = {},
             ),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .liquidGlassBackdropSource(
-                    settingsScrollBackdrop,
-                    enabled = isSettled && !uiActions.isDesktop,
-                    minRecordIntervalMs = 48L,
-                ),
-        ) {
-            Spacer(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        if (bgBackdrop.isReady) {
-                            drawLayer(bgBackdrop.layer)
-                        }
-                    },
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
             SettingsScreen(
                 settings = settings,
                 offlineBytes = offlineBytes,

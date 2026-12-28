@@ -1374,8 +1374,19 @@ private fun AgslVinylDiscSurface(
         } else {
             null
         }
-        val dx = if (activeBackdrop != null) (fixedBackdropOriginInRoot?.x ?: (discBasePos.x + latestTranslationX())) - activeBackdrop.rootPosition.x else 0f
-        val dy = if (activeBackdrop != null) (fixedBackdropOriginInRoot?.y ?: discBasePos.y) - activeBackdrop.rootPosition.y else 0f
+        // Sample backdrop at the resting deck origin (never shifted by swipe translationX) so off-screen discs never bake a vertical edge seam.
+        val dx = if (activeBackdrop != null) {
+            val rawDx = (fixedBackdropOriginInRoot?.x ?: discBasePos.x) - activeBackdrop.rootPosition.x
+            rawDx.coerceIn(0f, (activeBackdrop.layer.size.width - w).coerceAtLeast(0).toFloat())
+        } else {
+            0f
+        }
+        val dy = if (activeBackdrop != null) {
+            val rawDy = (fixedBackdropOriginInRoot?.y ?: discBasePos.y) - activeBackdrop.rootPosition.y
+            rawDy.coerceIn(0f, (activeBackdrop.layer.size.height - h).coerceAtLeast(0).toFloat())
+        } else {
+            0f
+        }
         val liveAccent = liveAccentProvider?.invoke()
         val effectiveDarkMix = liveAccent?.darkMix ?: if (isDark) 1f else 0f
         val boundR = platterRadius * 1.015f

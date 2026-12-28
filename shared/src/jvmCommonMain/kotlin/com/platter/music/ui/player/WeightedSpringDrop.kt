@@ -48,7 +48,8 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-internal const val WEIGHTED_SPRING_DROP_DURATION_MS = 470
+internal const val WEIGHTED_SPRING_DROP_ENABLED = false
+internal const val WEIGHTED_SPRING_DROP_DURATION_MS = 1400
 
 /** Desktop uses Weighted Spring Drop as the main switch animation; phone/tablet only on queue strip tap. */
 internal fun shouldUseSleeveDropTransition(
@@ -74,21 +75,6 @@ private val COVER_SIZE_SUFFIX_REGEX = Regex("/\\d+x\\d+$")
 
 private fun seg01(u: Float, a: Float, b: Float): Float =
     ((u - a) / (b - a).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
-
-private fun easeInQuad(t: Float): Float {
-    val c = t.coerceIn(0f, 1f)
-    return c * c
-}
-
-private fun easeOutCubic(t: Float): Float {
-    val inv = 1f - t.coerceIn(0f, 1f)
-    return 1f - inv * inv * inv
-}
-
-private fun easeInCubic(t: Float): Float {
-    val c = t.coerceIn(0f, 1f)
-    return c * c * c
-}
 
 private fun easeInOutCubic(t: Float): Float {
     val c = t.coerceIn(0f, 1f)
@@ -128,23 +114,23 @@ internal fun sleeveSpringStep(
     }
 }
 
-/** Variant #04: Weighted Spring Drop (470 ms) — crisp 95°->90° CW flick + tactile spindle settle. */
+/** Variant #04: Weighted Spring Drop (1400 ms) — smooth, unhurried 95°->90° CW swing + velvety spindle settle. */
 internal fun computeWeightedSpringDropPose(uRaw: Float): SleeveDropPose {
     val u = uRaw.coerceIn(0f, 1f)
     val totalSec = WEIGHTED_SPRING_DROP_DURATION_MS / 1000f
-    val oldRetract = easeInQuad(seg01(u, 0f, 0.30f))
-    val oldSleeveAngle = 90f * (easeOutCubic(seg01(u, 0f, 0.16f)) - easeInCubic(seg01(u, 0.24f, 0.40f)))
-    val openSpring = if (u > 0.30f) sleeveSpringStep((u - 0.30f) * totalSec, 780f, 0.68f) else 0f
+    val oldRetract = easeInOutCubic(seg01(u, 0f, 0.32f))
+    val oldSleeveAngle = 90f * (easeInOutCubic(seg01(u, 0f, 0.18f)) - easeInOutCubic(seg01(u, 0.22f, 0.40f)))
+    val openSpring = if (u > 0.30f) sleeveSpringStep((u - 0.30f) * totalSec, 82f, 0.68f) else 0f
     val closeFactor = 1f - easeInOutCubic(seg01(u, 0.72f, 0.98f))
-    val ejectSpring = if (u > 0.40f) sleeveSpringStep((u - 0.40f) * totalSec, 380f, 0.72f) else 0f
+    val ejectSpring = if (u > 0.40f) sleeveSpringStep((u - 0.40f) * totalSec, 42f, 0.78f) else 0f
     val ejectClamped = ejectSpring.coerceIn(0f, 1.08f)
     return SleeveDropPose(
         oldRetract = oldRetract,
-        oldDiscAlpha = 1f - seg01(u, 0.25f, 0.32f),
+        oldDiscAlpha = 1f - seg01(u, 0.22f, 0.32f),
         oldDiscScale = 1f - 0.60f * oldRetract,
         oldSleeveAngleDeg = oldSleeveAngle.coerceAtLeast(0f),
         newEject = ejectSpring,
-        newDiscAlpha = seg01(u, 0.38f, 0.45f),
+        newDiscAlpha = seg01(u, 0.36f, 0.48f),
         newDiscScale = 0.38f + 0.62f * ejectClamped,
         // Spins -110° -> 0° during flight so landing matches the turntable seamlessly.
         newDiscSpinDeg = -110f * (1f - ejectClamped.coerceIn(0f, 1.05f)),
