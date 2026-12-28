@@ -621,7 +621,12 @@ fun PlayerScreen(
                         .fillMaxHeight()
                         .zIndex(2f),
                 ) {
-                    val needsScroll = maxHeight < 310.dp
+                    val needsScroll = maxHeight < 200.dp
+                    val hasLyricsToShow = showLyrics && (
+                        playerState.isLyricsLoading ||
+                            playerState.lyricsResult is LyricsResult.Synced ||
+                            playerState.lyricsResult is LyricsResult.Plain
+                        )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -633,181 +638,110 @@ fun PlayerScreen(
                                 },
                             ),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = if (needsScroll) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween,
+                        verticalArrangement = if (needsScroll) {
+                            Arrangement.spacedBy(4.dp)
+                        } else {
+                            Arrangement.spacedBy(if (compactLandscape) 2.dp else 6.dp)
+                        },
                     ) {
-                        if (!desktopInlineMode) {
-                            TopQueueBar(
-                                crate = activeCrate,
-                                crateId = activeCrate?.id,
-                                sourceHeader = sourceHeader,
-                                currentIndex = playerState.currentIndex,
-                                totalCount = playerState.queue.size,
-                                upcoming = upcoming,
-                                upcomingAnchorIndex = queueStripAnchorIndex,
-                                personalTopTrackIds = personalTopTrackIds,
-                                playStatsPeriod = playStatsPeriod,
-                                listeningStats = listeningStats,
-                                isReverseOrderEnabled = playerState.isReverseOrderEnabled,
-                                isShuffleEnabled = playerState.isShuffleEnabled,
-                                hapticsEnabled = hapticsEnabled,
-                                audioEnergyProvider = audioEnergyProvider,
-                                onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
-                                onOpenTrackStats = onOpenTrackStats,
-                                onOpenRoom = onOpenRoom,
-                                roomState = roomState,
-                                friendBadgeCount = friendBadgeCount,
-                                upcomingLocked = skipLocked,
-                                queueEditLocked = queueEditLocked,
-                                onOpenSearch = onOpenSearch,
-                                onSelectUpcomingIndex = onSelectQueueIndex,
-                                onMoveQueueTrack = onMoveQueueTrack,
-                                onExpand = expandQueueOrWave,
-                                coverTint = colorScheme.primary,
-                                compact = compactLandscape,
-                                headerHorizontalPadding = 0.dp,
-                                edgeToEdgeStrip = false,
-                                hideCapsule = hideTopQueueCapsule,
-                                queueOpenFractionProvider = queueOpenFractionProvider,
-                                showRoomButton = !hideTopBarNavDuplicates,
-                                showSearchButton = !hideTopBarNavDuplicates,
-                                onCapsuleBoundsChanged = onQueueCapsuleBoundsChanged,
-                                modifier = Modifier.zIndex(3f),
-                            )
-                        }
-
-                        if (desktopInlineMode) {
-                            // Desktop right column: inline Lyrics live between top strip and seekbar;
-                            // when no lyrics are shown or available, large circular artist avatars fill that space.
-                            val hasLyricsToShow = showLyrics && (
-                                playerState.isLyricsLoading ||
-                                    playerState.lyricsResult is LyricsResult.Synced ||
-                                    playerState.lyricsResult is LyricsResult.Plain
+                        // Top slot gets ONLY leftover height after priority controls are measured.
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(1f)
+                                .then(
+                                    if (needsScroll) {
+                                        Modifier.height(0.dp)
+                                    } else {
+                                        Modifier.weight(1f)
+                                    },
+                                ),
+                        ) {
+                            val slotHeight = maxHeight
+                            if (hasLyricsToShow && slotHeight >= 48.dp) {
+                                LyricsOverlay(
+                                    lyricsResult = playerState.lyricsResult,
+                                    isLoading = playerState.isLyricsLoading,
+                                    positionMsFlow = positionMsFlow,
+                                    onSeekToMs = onSeekToMs,
+                                    asrState = playerState.serverAsrState,
+                                    onRecognizeLyrics = onRecognizeLyrics,
+                                    onCancelRecognizeLyrics = onCancelRecognizeLyrics,
+                                    onEditLyrics = onEditLyrics,
+                                    onOpenCustomLyrics = onOpenCustomLyrics,
+                                    circular = false,
+                                    tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
-                            val showDesktopArtistAvatars = track != null && !hasLyricsToShow
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .zIndex(1f)
-                                    .then(
-                                        if (needsScroll) {
-                                            Modifier.heightIn(min = 180.dp, max = 300.dp)
-                                        } else {
-                                            Modifier.weight(1f)
-                                        },
-                                    )
-                                    .padding(vertical = 4.dp),
-                            ) {
+                            } else if (track != null && slotHeight >= 56.dp) {
                                 Column(
                                     modifier = Modifier.fillMaxSize(),
-                                    verticalArrangement = if (showLyrics || showDesktopArtistAvatars) {
-                                        Arrangement.spacedBy(6.dp)
-                                    } else {
-                                        Arrangement.Center
-                                    },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
                                 ) {
-                                    AnimatedVisibility(
-                                        visible = playerState.isRemoteMirror && track != null,
-                                    ) {
-                                        RemoteMirrorBanner(
-                                            deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
-                                            deviceType = playerState.remoteDeviceType,
-                                            isRemotePlaying = playerState.isRemotePlaying,
-                                            compact = compactLandscape,
-                                            onTakeOver = onTakeOverRemotePlayback,
-                                        )
-                                    }
-                                    if (hasLyricsToShow) {
-                                        LyricsOverlay(
-                                            lyricsResult = playerState.lyricsResult,
-                                            isLoading = playerState.isLyricsLoading,
-                                            positionMsFlow = positionMsFlow,
-                                            onSeekToMs = onSeekToMs,
+                                    DesktopLargeArtistAvatars(
+                                        track = track,
+                                        fallbackAvatarUrl = artistAvatarUrl,
+                                        artistAvatarUrls = artistAvatarUrls,
+                                        onOpenArtist = onOpenArtist,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f),
+                                    )
+                                    if (showLyrics && playerState.lyricsResult is LyricsResult.Unavailable && slotHeight >= 116.dp) {
+                                        DesktopUnavailableLyricsActions(
                                             asrState = playerState.serverAsrState,
                                             onRecognizeLyrics = onRecognizeLyrics,
                                             onCancelRecognizeLyrics = onCancelRecognizeLyrics,
                                             onEditLyrics = onEditLyrics,
                                             onOpenCustomLyrics = onOpenCustomLyrics,
-                                            circular = false,
-                                            tintColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f),
-                                        )
-                                    } else if (track != null) {
-                                        DesktopLargeArtistAvatars(
-                                            track = track,
-                                            fallbackAvatarUrl = artistAvatarUrl,
-                                            artistAvatarUrls = artistAvatarUrls,
-                                            onOpenArtist = onOpenArtist,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f),
-                                        )
-                                        if (showLyrics && playerState.lyricsResult is LyricsResult.Unavailable) {
-                                            DesktopUnavailableLyricsActions(
-                                                asrState = playerState.serverAsrState,
-                                                onRecognizeLyrics = onRecognizeLyrics,
-                                                onCancelRecognizeLyrics = onCancelRecognizeLyrics,
-                                                onEditLyrics = onEditLyrics,
-                                                onOpenCustomLyrics = onOpenCustomLyrics,
-                                            )
-                                        }
-                                    }
-                                    PlayerTrackMetaAboveSeekbar(
-                                        track = track,
-                                        artistAvatarUrl = artistAvatarUrl,
-                                        durationMs = playerState.durationMs,
-                                        seekPreviewMs = seekPreviewMs,
-                                        showRoomLockBadge = isGuestLocked,
-                                        compact = compactLandscape || hasLyricsToShow,
-                                        onOpenAlbum = { track?.let(onOpenAlbum) },
-                                        onOpenArtists = openTrackArtist,
-                                    )
-                                }
-
-                                androidx.compose.animation.AnimatedVisibility(
-                                    visible = isQueueOpen && activeCrate != null,
-                                    enter = fadeIn(tween(300)) + scaleIn(
-                                        initialScale = 0.96f,
-                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f),
-                                    ),
-                                    exit = fadeOut(tween(240)) + scaleOut(
-                                        targetScale = 0.97f,
-                                        animationSpec = tween(240),
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .zIndex(6f),
-                                ) {
-                                    activeCrate?.let { desktopCrate ->
-                                        DesktopInlineQueueCard(
-                                            crate = desktopCrate,
-                                            tracks = playerState.queue,
-                                            currentIndex = playerState.currentIndex,
-                                            personalTopTrackIds = personalTopTrackIds,
-                                            playStatsPeriod = playStatsPeriod,
-                                            listeningStats = listeningStats,
-                                            hapticsEnabled = hapticsEnabled,
-                                            queueEditLocked = queueEditLocked,
-                                            isShuffleEnabled = playerState.isShuffleEnabled,
-                                            isReverseOrderEnabled = playerState.isReverseOrderEnabled,
-                                            audioEnergyProvider = audioEnergyProvider,
-                                            coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
-                                            onSelectQueueIndex = onSelectQueueIndex,
-                                            onMoveQueueTrack = onMoveQueueTrack,
-                                            onRemoveQueueIndex = onRemoveQueueIndex,
-                                            onOpenTrackMenu = onOpenQueueTrackMenu,
-                                            onShuffleQueue = onShuffleQueue,
-                                            onReverseQueue = onReverseQueue,
-                                            onDismiss = onDismissQueue,
-                                            modifier = Modifier.fillMaxSize(),
                                         )
                                     }
                                 }
                             }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = isQueueOpen && activeCrate != null,
+                                enter = fadeIn(tween(300)) + scaleIn(
+                                    initialScale = 0.96f,
+                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f),
+                                ),
+                                exit = fadeOut(tween(240)) + scaleOut(
+                                    targetScale = 0.97f,
+                                    animationSpec = tween(240),
+                                ),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(6f),
+                            ) {
+                                activeCrate?.let { desktopCrate ->
+                                    DesktopInlineQueueCard(
+                                        crate = desktopCrate,
+                                        tracks = playerState.queue,
+                                        currentIndex = playerState.currentIndex,
+                                        personalTopTrackIds = personalTopTrackIds,
+                                        playStatsPeriod = playStatsPeriod,
+                                        listeningStats = listeningStats,
+                                        hapticsEnabled = hapticsEnabled,
+                                        queueEditLocked = queueEditLocked,
+                                        isShuffleEnabled = playerState.isShuffleEnabled,
+                                        isReverseOrderEnabled = playerState.isReverseOrderEnabled,
+                                        audioEnergyProvider = audioEnergyProvider,
+                                        coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                                        onSelectQueueIndex = onSelectQueueIndex,
+                                        onMoveQueueTrack = onMoveQueueTrack,
+                                        onRemoveQueueIndex = onRemoveQueueIndex,
+                                        onOpenTrackMenu = onOpenQueueTrackMenu,
+                                        onShuffleQueue = onShuffleQueue,
+                                        onReverseQueue = onReverseQueue,
+                                        onDismiss = onDismissQueue,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
                         }
 
-                        // Grouped metadata (non-desktop), seekbar, transport & audio controls
+                        // Priority controls block: always fully visible without scrolling when height allows.
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -815,34 +749,32 @@ fun PlayerScreen(
                         ) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 6.dp),
                             ) {
-                                if (!desktopInlineMode) {
-                                    AnimatedVisibility(
-                                        visible = playerState.isRemoteMirror && track != null,
-                                        enter = PlatterMotion.ExpandEnter,
-                                        exit = PlatterMotion.ExpandExit,
-                                    ) {
-                                        RemoteMirrorBanner(
-                                            deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
-                                            deviceType = playerState.remoteDeviceType,
-                                            isRemotePlaying = playerState.isRemotePlaying,
-                                            compact = compactLandscape,
-                                            onTakeOver = onTakeOverRemotePlayback,
-                                        )
-                                    }
-
-                                    PlayerTrackMetaAboveSeekbar(
-                                        track = track,
-                                        artistAvatarUrl = artistAvatarUrl,
-                                        durationMs = playerState.durationMs,
-                                        seekPreviewMs = seekPreviewMs,
-                                        showRoomLockBadge = isGuestLocked,
+                                AnimatedVisibility(
+                                    visible = playerState.isRemoteMirror && track != null,
+                                    enter = PlatterMotion.ExpandEnter,
+                                    exit = PlatterMotion.ExpandExit,
+                                ) {
+                                    RemoteMirrorBanner(
+                                        deviceName = playerState.remoteDeviceName ?: strings.otherDeviceFallback,
+                                        deviceType = playerState.remoteDeviceType,
+                                        isRemotePlaying = playerState.isRemotePlaying,
                                         compact = compactLandscape,
-                                        onOpenAlbum = { track?.let(onOpenAlbum) },
-                                        onOpenArtists = openTrackArtist,
+                                        onTakeOver = onTakeOverRemotePlayback,
                                     )
                                 }
+
+                                PlayerTrackMetaAboveSeekbar(
+                                    track = track,
+                                    artistAvatarUrl = artistAvatarUrl,
+                                    durationMs = playerState.durationMs,
+                                    seekPreviewMs = seekPreviewMs,
+                                    showRoomLockBadge = isGuestLocked,
+                                    compact = compactLandscape || hasLyricsToShow,
+                                    onOpenAlbum = { track?.let(onOpenAlbum) },
+                                    onOpenArtists = openTrackArtist,
+                                )
 
                                 PlayerSeekSection(
                                     track = track,
@@ -1657,19 +1589,20 @@ internal fun computeDesktopArtistAvatarLayout(
     maxHeightDp: Float,
 ): Pair<Float, Float> {
     val n = artistCount.coerceIn(1, 5)
-    val availW = (maxWidthDp - 24f).coerceAtLeast(56f)
-    val availH = (maxHeightDp - 16f).coerceAtLeast(56f)
+    val availW = (maxWidthDp - 24f).coerceAtLeast(0f)
+    val availH = (maxHeightDp - 12f).coerceAtLeast(0f)
+    if (availW < 40f || availH < 40f) return 0f to 0f
     if (n == 1) {
-        return minOf(availW, availH).coerceIn(56f, 340f) to 0f
+        return minOf(availW, availH).coerceAtMost(340f) to 0f
     }
     val gap = if (n == 2) 16f else 12f
     val byWidth = (availW - gap * (n - 1)) / n
     val raw = minOf(availH, byWidth)
     return if (raw < 88f) {
-        val diameter = minOf(availH, availW / (1f + (n - 1) * 0.82f)).coerceIn(56f, 340f)
-        diameter to -(diameter * 0.18f)
+        val diameter = minOf(availH, availW / (1f + (n - 1) * 0.82f)).coerceAtMost(340f)
+        if (diameter < 40f) 0f to 0f else diameter to -(diameter * 0.18f)
     } else {
-        raw.coerceIn(56f, 340f) to gap
+        raw.coerceAtMost(340f) to gap
     }
 }
 
@@ -1693,6 +1626,7 @@ private fun DesktopLargeArtistAvatars(
             maxWidthDp = maxWidth.value,
             maxHeightDp = maxHeight.value,
         )
+        if (diameterDp <= 0f) return@BoxWithConstraints
         val diameter = diameterDp.dp
         val borderStroke = Color.White.copy(alpha = 0.22f)
         Row(

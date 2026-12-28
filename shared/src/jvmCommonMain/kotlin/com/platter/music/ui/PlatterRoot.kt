@@ -43,6 +43,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -159,6 +162,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -2102,6 +2106,20 @@ fun PlatterRoot(
                 if (isLandscapeLayout != isLandscape) isLandscapeLayout = isLandscape
                 // Use the unified desktop sidebar + vertical-slide shell across all devices in landscape.
                 val isDesktopShell = isLandscape
+                val layoutDirection = LocalLayoutDirection.current
+                val cutoutStartInset = if (isDesktopShell) {
+                    WindowInsets.displayCutout.asPaddingValues().calculateStartPadding(layoutDirection)
+                } else {
+                    0.dp
+                }
+                val desktopSidebarOffset = 58.dp + cutoutStartInset
+                val desktopStartInsetMod = if (isDesktopShell) {
+                    Modifier
+                        .padding(start = desktopSidebarOffset)
+                        .consumeWindowInsets(PaddingValues(start = cutoutStartInset))
+                } else {
+                    Modifier
+                }
                 var desktopSidebarExpanded by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(isDesktopShell) {
                     if (!isDesktopShell && desktopSidebarExpanded) {
@@ -3907,7 +3925,8 @@ fun PlatterRoot(
                     mainPagerArea(
                         Modifier
                             .fillMaxSize()
-                            .padding(start = 58.dp, top = desktopTitleBarInset),
+                            .then(desktopStartInsetMod)
+                            .padding(top = desktopTitleBarInset),
                     )
                 } else if (isLandscape) {
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -3970,7 +3989,7 @@ fun PlatterRoot(
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = if (isDesktopShell) 58.dp else 0.dp)
+                    .then(desktopStartInsetMod)
                     .zIndex(24f),
             ) { _, triggerDismiss ->
                 Box(
@@ -4084,7 +4103,7 @@ fun PlatterRoot(
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = if (isDesktopShell) 58.dp else 0.dp)
+                    .then(desktopStartInsetMod)
                     .zIndex(28f),
             ) { _, triggerDismiss ->
                 PlatterSettingsOverlay(
@@ -4148,6 +4167,7 @@ fun PlatterRoot(
                 selectedTabIndex = pagerState.currentPage,
                 isSearchActive = isSearchScreenVisible,
                 activeSection = currentDesktopSection,
+                startInset = cutoutStartInset,
                 friendBadgeCount = friendsState.badgeCount,
                 glassTint = navGlassTint,
                 onToggleExpanded = { desktopSidebarExpanded = !desktopSidebarExpanded },
@@ -4336,7 +4356,7 @@ fun PlatterRoot(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(start = if (isDesktopShell) 58.dp else 0.dp)
+                .padding(start = if (isDesktopShell) desktopSidebarOffset else 0.dp)
                 .navigationBarsPadding()
                 .offset { IntOffset(0, -floatingBottomOffsetAnim.value.roundToPx()) }
                 .onGloballyPositioned { coords ->
@@ -4548,7 +4568,7 @@ fun PlatterRoot(
             },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = if (isDesktopShell) 58.dp else 0.dp)
+                .then(desktopStartInsetMod)
                 .zIndex(27f),
         ) { _, triggerDismiss ->
             Box(modifier = Modifier.fillMaxSize().padding(top = desktopTitleBarInset)) {

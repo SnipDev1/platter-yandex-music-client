@@ -182,7 +182,7 @@ class PlatterNavigationStateTest {
     @Test
     fun computeDesktopArtistAvatarLayout_maximizesSizeAndOverlapsWhenTight() {
         val (singleD, singleGap) = computeDesktopArtistAvatarLayout(artistCount = 1, maxWidthDp = 420f, maxHeightDp = 280f)
-        assertEquals(264f, singleD, 0.01f)
+        assertEquals(268f, singleD, 0.01f)
         assertEquals(0f, singleGap, 0.01f)
 
         val (cappedD, _) = computeDesktopArtistAvatarLayout(artistCount = 1, maxWidthDp = 900f, maxHeightDp = 600f)
@@ -195,6 +195,9 @@ class PlatterNavigationStateTest {
         val (tightD, tightGap) = computeDesktopArtistAvatarLayout(artistCount = 4, maxWidthDp = 300f, maxHeightDp = 200f)
         assertTrue(tightD >= 56f)
         assertTrue(tightGap < 0f)
+
+        val (hiddenD, _) = computeDesktopArtistAvatarLayout(artistCount = 1, maxWidthDp = 320f, maxHeightDp = 48f)
+        assertEquals(0f, hiddenD, 0.01f)
     }
 
     @Test

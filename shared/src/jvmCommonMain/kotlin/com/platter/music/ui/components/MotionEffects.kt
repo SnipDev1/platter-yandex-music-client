@@ -1207,9 +1207,9 @@ private fun boostLightHaloColor(color: Color, lightExposure: Float): Color {
  * Shared liquid-glass motion language anchored on PlayerQueueIsland's feel.
  */
 object PlatterMotion {
-    val OpenSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 195f)
-    val CloseSpring = spring<Float>(dampingRatio = 0.94f, stiffness = 225f)
-    val PagerSnapSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
+    val OpenSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 195f, visibilityThreshold = 0.0005f)
+    val CloseSpring = spring<Float>(dampingRatio = 0.94f, stiffness = 225f, visibilityThreshold = 0.0005f)
+    val PagerSnapSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f, visibilityThreshold = 0.0005f)
     val ReorderSpring = spring<IntSize>(dampingRatio = 0.92f, stiffness = 220f)
     val ExpandEnter: EnterTransition = expandVertically(
         animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f),

@@ -901,6 +901,7 @@ internal fun DesktopSidebar(
     selectedTabIndex: Int,
     isSearchActive: Boolean,
     activeSection: DesktopSection? = null,
+    startInset: Dp = 0.dp,
     friendBadgeCount: Int,
     glassTint: Color,
     onToggleExpanded: () -> Unit,
@@ -914,7 +915,7 @@ internal fun DesktopSidebar(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val sidebarWidth by animateDpAsState(
-        targetValue = if (expanded) 172.dp else 58.dp,
+        targetValue = (if (expanded) 172.dp else 58.dp) + startInset,
         animationSpec = spring(dampingRatio = 0.9f, stiffness = 420f),
         label = "desktopSidebarWidth",
     )
@@ -940,7 +941,7 @@ internal fun DesktopSidebar(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(start = 8.dp, end = 8.dp, top = 14.dp + titleBarInset, bottom = 14.dp),
+                .padding(start = 8.dp + startInset, end = 8.dp, top = 14.dp + titleBarInset, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
