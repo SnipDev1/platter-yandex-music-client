@@ -199,10 +199,10 @@ class PlatterNavigationStateTest {
 
     @Test
     fun resolveDesktopSlideDirection_matchesSidebarVerticalOrder() {
-        assertEquals(1, resolveDesktopSlideDirection(DesktopSection.PLAYER, DesktopSection.COLLECTION))
-        assertEquals(1, resolveDesktopSlideDirection(DesktopSection.COLLECTION, DesktopSection.FRIENDS))
-        assertEquals(1, resolveDesktopSlideDirection(DesktopSection.FRIENDS, DesktopSection.SETTINGS))
-        assertEquals(-1, resolveDesktopSlideDirection(DesktopSection.SETTINGS, DesktopSection.COLLECTION))
-        assertEquals(-1, resolveDesktopSlideDirection(DesktopSection.FRIENDS, DesktopSection.PLAYER))
+        assertEquals(-1, resolveDesktopSlideDirection(DesktopSection.PLAYER, DesktopSection.COLLECTION))
+        assertEquals(-1, resolveDesktopSlideDirection(DesktopSection.COLLECTION, DesktopSection.FRIENDS))
+        assertEquals(-1, resolveDesktopSlideDirection(DesktopSection.FRIENDS, DesktopSection.SETTINGS))
+        assertEquals(1, resolveDesktopSlideDirection(DesktopSection.SETTINGS, DesktopSection.COLLECTION))
+        assertEquals(1, resolveDesktopSlideDirection(DesktopSection.FRIENDS, DesktopSection.PLAYER))
     }
 }

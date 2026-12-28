@@ -604,7 +604,7 @@ fun PlayerScreen(
 
         if (isLandscape) {
             val leftWeight = if (maxWidth >= 820.dp) 0.48f else 0.46f
-            val desktopInlineMode = uiActions.isDesktop
+            val desktopInlineMode = true
             val landscapePadding = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
@@ -935,6 +935,7 @@ fun PlayerScreen(
                     onSwapEpochAnimated = onSwapEpochAnimated,
                     hapticsEnabled = hapticsEnabled,
                     showLyrics = showLyrics,
+                    disableDiscLyrics = desktopInlineMode,
                     isMenuFlipping = isMenuFlipping,
                     controlsLocked = playbackLocked,
                     skipLocked = skipLocked,
@@ -1263,6 +1264,7 @@ private fun PlayerDeckStage(
     onSwapEpochAnimated: (Int) -> Unit,
     hapticsEnabled: Boolean,
     showLyrics: Boolean,
+    disableDiscLyrics: Boolean = false,
     isMenuFlipping: Boolean = false,
     controlsLocked: Boolean,
     skipLocked: Boolean,
@@ -1298,7 +1300,7 @@ private fun PlayerDeckStage(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
-        val showDiscLyrics = showLyrics && !uiActions.isDesktop && !isMenuFlipping
+        val showDiscLyrics = showLyrics && !disableDiscLyrics && !isMenuFlipping
         val deckSize = minOf(maxWidth, maxHeight)
         val primaryColor = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
         val secondaryColor = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary

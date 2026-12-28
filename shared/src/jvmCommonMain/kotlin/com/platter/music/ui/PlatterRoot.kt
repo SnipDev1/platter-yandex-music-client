@@ -447,12 +447,13 @@ fun PlatterRoot(
     val holidayRecapRevealState = remember { mutableFloatStateOf(0f) }
     val socialRevealState = remember { mutableFloatStateOf(0f) }
     val socialOverlayProgress = remember { Animatable(0f) }
-    val searchEnterSign = remember { mutableIntStateOf(1) }
-    val searchExitSign = remember { mutableIntStateOf(-1) }
-    val socialEnterSign = remember { mutableIntStateOf(1) }
-    val socialExitSign = remember { mutableIntStateOf(-1) }
-    val settingsEnterSign = remember { mutableIntStateOf(1) }
-    val settingsExitSign = remember { mutableIntStateOf(-1) }
+    val searchEnterSign = remember { mutableIntStateOf(-1) }
+    val searchExitSign = remember { mutableIntStateOf(1) }
+    val socialEnterSign = remember { mutableIntStateOf(-1) }
+    val socialExitSign = remember { mutableIntStateOf(1) }
+    val settingsEnterSign = remember { mutableIntStateOf(-1) }
+    val settingsExitSign = remember { mutableIntStateOf(1) }
+    var isLandscapeLayout by remember { mutableStateOf(uiActions.isDesktop) }
     var pagerScrollJob by remember { mutableStateOf<Job?>(null) }
     var pagerScrollTarget by remember { mutableIntStateOf(-1) }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -755,9 +756,9 @@ fun PlatterRoot(
     val currentArtistAvatarUrls by produceState<Map<Long, String>>(
         initialValue = emptyMap(),
         key1 = currentArtistIdsKey,
-        key2 = uiActions.isDesktop,
+        key2 = isLandscapeLayout,
     ) {
-        if (!uiActions.isDesktop || currentArtistRefs.isEmpty()) {
+        if (!isLandscapeLayout || currentArtistRefs.isEmpty()) {
             value = emptyMap()
             return@produceState
         }
@@ -2098,14 +2099,16 @@ fun PlatterRoot(
             ) {
                 val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
                 if (snowIsLandscape != isLandscape) snowIsLandscape = isLandscape
-                val isDesktopShell = uiActions.isDesktop && maxWidth >= 720.dp
+                if (isLandscapeLayout != isLandscape) isLandscapeLayout = isLandscape
+                // Use the unified desktop sidebar + vertical-slide shell across all devices in landscape.
+                val isDesktopShell = isLandscape
                 var desktopSidebarExpanded by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(isDesktopShell) {
                     if (!isDesktopShell && desktopSidebarExpanded) {
                         desktopSidebarExpanded = false
                     }
                 }
-                val isDesktopInlineQueue = uiActions.isDesktop && isLandscape
+                val isDesktopInlineQueue = isLandscape
                 val showingModalQueueSheet = showingQueueSheet && !isDesktopInlineQueue
                 val activeModalSheetCrate = if (showingModalQueueSheet) playerState.activeCrate else null
                 val currentDesktopSection = when {
@@ -2934,7 +2937,7 @@ fun PlatterRoot(
                                     if (topProgress > 0.001f) {
                                         if (isDesktopShell) {
                                             translationX = 0f
-                                            translationY = size.height * topProgress
+                                            translationY = -size.height * topProgress
                                         } else {
                                             translationX = -size.width * topProgress
                                             translationY = 0f
@@ -3091,8 +3094,8 @@ fun PlatterRoot(
                                 target = openedArtistId?.let { it to openedArtistName },
                                 style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.CARD_PUSH_RIGHT,
                                 swipeToDismiss = !isDesktopShell,
-                                verticalEnterSign = 1,
-                                verticalExitSign = -1,
+                                verticalEnterSign = -1,
+                                verticalExitSign = 1,
                                 dimBehind = false,
                                 onProgressChanged = { artistRevealState.floatValue = it },
                                 onDismissRequest = ::popArtist,
@@ -3200,7 +3203,6 @@ fun PlatterRoot(
                         state = pagerState,
                         beyondViewportPageCount = 1,
                         userScrollEnabled = false,
-                        reverseLayout = uiActions.isDesktop,
                         modifier = Modifier.fillMaxSize(),
                         pageContent = pagerContent,
                     )
@@ -3733,7 +3735,7 @@ fun PlatterRoot(
                         kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.005f
                 }
             }
-            val discLyricsOccluded = showLyrics && !uiActions.isDesktop && !activeMenuFromDisc && isPlayerVisibleInPager
+            val discLyricsOccluded = showLyrics && !isLandscape && !activeMenuFromDisc && isPlayerVisibleInPager
             val needsDiscBackdrop by remember(
                 settings.moderateGlassEnabled,
                 mainAreaOccluded,

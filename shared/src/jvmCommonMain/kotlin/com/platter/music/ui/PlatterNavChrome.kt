@@ -893,7 +893,7 @@ internal enum class DesktopSection(val order: Int) {
 }
 
 internal fun resolveDesktopSlideDirection(from: DesktopSection, to: DesktopSection): Int =
-    if (to.order >= from.order) 1 else -1
+    if (to.order >= from.order) -1 else 1
 
 @Composable
 internal fun DesktopSidebar(
@@ -938,6 +938,8 @@ internal fun DesktopSidebar(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(start = 8.dp, end = 8.dp, top = 14.dp + titleBarInset, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
