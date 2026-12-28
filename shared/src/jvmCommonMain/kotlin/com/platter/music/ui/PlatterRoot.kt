@@ -1890,8 +1890,7 @@ fun PlatterRoot(
     val activeSheetCrate = openedCrate ?: if (showQueueSheet) playerState.activeCrate else null
     val showingQueueSheet = showQueueSheet && playerState.activeCrate != null
     val isCollectionSettled = isCollectionTabActive &&
-        !pagerState.isScrollInProgress &&
-        kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.02f
+        kotlin.math.abs(pagerState.currentPageOffsetFraction) < 0.25f
     val showFloatingMiniPlayer = (isCollectionSettled || isSearchScreenVisible) &&
         !showRecap &&
         !showHolidayRecap &&
@@ -4432,11 +4431,11 @@ fun PlatterRoot(
             ) {
             AnimatedVisibility(
                 visible = showFloatingMiniPlayer,
-                enter = fadeIn(tween(180)) + slideInVertically(
-                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                enter = fadeIn(tween(110)) + slideInVertically(
+                    animationSpec = tween(130, easing = FastOutSlowInEasing),
                 ) { it },
-                exit = fadeOut(tween(130)) + slideOutVertically(
-                    animationSpec = tween(150, easing = FastOutSlowInEasing),
+                exit = fadeOut(tween(90)) + slideOutVertically(
+                    animationSpec = tween(110, easing = FastOutSlowInEasing),
                 ) { it },
             ) {
                 CollectionMiniPlayerBar(

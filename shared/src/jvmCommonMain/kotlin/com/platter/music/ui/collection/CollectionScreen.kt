@@ -651,7 +651,35 @@ fun CollectionScreen(
                         }
                     }
                 } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val friendsRowState = rememberLazyListState()
+                    val friendsEdgeGuard = remember(friendsRowState) {
+                        object : NestedScrollConnection {
+                            override fun onPostScroll(
+                                consumed: Offset,
+                                available: Offset,
+                                source: NestedScrollSource,
+                            ): Offset = if (source == NestedScrollSource.UserInput &&
+                                !friendsRowState.canScrollBackward &&
+                                available.x > 0f
+                            ) {
+                                Offset(available.x, 0f)
+                            } else {
+                                Offset.Zero
+                            }
+
+                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                                if (!friendsRowState.canScrollBackward && available.x > 0f) {
+                                    Velocity(available.x, 0f)
+                                } else {
+                                    Velocity.Zero
+                                }
+                        }
+                    }
+                    LazyRow(
+                        state = friendsRowState,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.nestedScroll(friendsEdgeGuard),
+                    ) {
                         items(sortedFriends, key = { "cf_${it.uid}" }, contentType = { "friendChip" }) { fr ->
                             Surface(
                                 shape = RoundedCornerShape(16.dp),

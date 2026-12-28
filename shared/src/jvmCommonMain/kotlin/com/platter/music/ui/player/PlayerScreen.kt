@@ -98,6 +98,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.SideEffect
@@ -209,6 +210,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -216,6 +218,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class VerticalSwipeAction {
     IGNORE_HORIZONTAL,
@@ -386,6 +389,7 @@ fun PlayerScreen(
     var queueCapsuleCenterInRoot by remember { mutableStateOf(Offset.Unspecified) }
     val sleeveAnchorsInRoot = remember { HashMap<Int, Offset>() }
     val sleeveSizePxRef = remember { floatArrayOf(0f) }
+    val queueCenterRequest = remember { mutableStateOf<Pair<Int, CompletableDeferred<Unit>>?>(null) }
     val deckAngleHolder = remember { floatArrayOf(0f) }
     val dropEpochRef = remember { intArrayOf(0) }
     val dropJobRef = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
@@ -419,7 +423,7 @@ fun PlayerScreen(
         }
     }
 
-    val launchSleeveDrop: (Track?, Color, Color, Int?, Track?, Int?, Boolean) -> Boolean = launch@{ oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip ->
+    val buildAndRunSleeveDrop: (Track?, Color, Color, Int?, Track?, Int?, Boolean, Int) -> Boolean = launch@{ oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip, epoch ->
         if (!shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip)) {
             return@launch false
         }
@@ -455,10 +459,8 @@ fun PlayerScreen(
             )
             else -> Triple(colorScheme.primary, colorScheme.secondary, 0f)
         }
-        val epoch = ++dropEpochRef[0]
         lastDropTriggerTrackIdRef[0] = newTr.id
         dropSuppressionActive = true
-        dropJobRef[0]?.cancel()
         val run = SleeveDropRun(
             epoch = epoch,
             oldCoverUrl = oldTr.coverUrl(600),
@@ -481,39 +483,110 @@ fun PlayerScreen(
             deckDiameterPx = deckDiameter,
         )
         activeSleeveDrop = run
-        dropJobRef[0] = playerScope.launch {
-            var completed = false
-            try {
-                run.progress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(
-                        durationMillis = WEIGHTED_SPRING_DROP_DURATION_MS,
-                        easing = LinearEasing,
-                    ),
-                )
-                completed = true
-                if (dropEpochRef[0] == epoch) {
-                    activeSleeveDrop = null
-                }
-                delay(120L)
-            } finally {
-                if (dropEpochRef[0] == epoch) {
-                    activeSleeveDrop = null
-                    if (!completed) dropSuppressionActive = false
-                }
-            }
+        true
+    }
+
+    val animateSleeveDropRun: suspend (SleeveDropRun) -> Unit = { run ->
+        val epoch = run.epoch
+        var completed = false
+        try {
+            run.progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = WEIGHTED_SPRING_DROP_DURATION_MS,
+                    easing = LinearEasing,
+                ),
+            )
+            completed = true
             if (dropEpochRef[0] == epoch) {
-                dropSuppressionActive = false
+                activeSleeveDrop = null
+            }
+            delay(120L)
+        } finally {
+            if (dropEpochRef[0] == epoch) {
+                activeSleeveDrop = null
+                if (!completed) dropSuppressionActive = false
             }
         }
+        if (dropEpochRef[0] == epoch) {
+            dropSuppressionActive = false
+        }
+    }
+
+    val launchSleeveDrop: (Track?, Color, Color, Int?, Track?, Int?, Boolean) -> Boolean = launch@{ oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip ->
+        if (!shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip)) {
+            return@launch false
+        }
+        val deckDiameter = deckDiameterPxState.floatValue
+        if (!animationsActive || oldTr == null || newTr == null || oldTr.id == newTr.id || deckDiameter <= 10f || !deckCenterInRoot.isSpecified) {
+            return@launch false
+        }
+        val epoch = ++dropEpochRef[0]
+        dropJobRef[0]?.cancel()
+        queueCenterRequest.value = null
+        if (!buildAndRunSleeveDrop(oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip, epoch)) {
+            return@launch false
+        }
+        val run = activeSleeveDrop ?: return@launch false
+        dropJobRef[0] = playerScope.launch { animateSleeveDropRun(run) }
         true
+    }
+
+    // Center the queue strip first so both rotating sleeves stay locked to their final positions with zero overlap.
+    val launchCenteredSleeveDropAndCommit: (Track?, Color, Color, Int?, Track?, Int?, Boolean, () -> Unit) -> Unit = launchCentered@{ oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip, commitSwitch ->
+        val deckDiameter = deckDiameterPxState.floatValue
+        val canDrop = shouldUseSleeveDropTransition(isDesktop = uiActions.isDesktop, fromQueueStrip = fromQueueStrip) &&
+            animationsActive &&
+            oldTr != null &&
+            newTr != null &&
+            oldTr.id != newTr.id &&
+            deckDiameter > 10f &&
+            deckCenterInRoot.isSpecified
+        if (!canDrop) {
+            commitSwitch()
+            return@launchCentered
+        }
+        val epoch = ++dropEpochRef[0]
+        dropJobRef[0]?.cancel()
+        lastDropTriggerTrackIdRef[0] = newTr!!.id
+        dropJobRef[0] = playerScope.launch {
+            var startedDrop = false
+            try {
+                if (newIdx != null && playerState.queue.isNotEmpty()) {
+                    val done = CompletableDeferred<Unit>()
+                    queueCenterRequest.value = newIdx to done
+                    withTimeoutOrNull(450L) { done.await() }
+                    if (dropEpochRef[0] != epoch) return@launch
+                    queueCenterRequest.value = null
+                }
+                if (dropEpochRef[0] != epoch) return@launch
+                startedDrop = buildAndRunSleeveDrop(oldTr, oldPri, oldSec, oldIdx, newTr, newIdx, fromQueueStrip, epoch)
+                commitSwitch()
+                val run = activeSleeveDrop?.takeIf { startedDrop && it.epoch == epoch } ?: return@launch
+                animateSleeveDropRun(run)
+            } finally {
+                if (dropEpochRef[0] == epoch && !startedDrop) {
+                    queueCenterRequest.value = null
+                    lastDropTriggerTrackIdRef[0] = null
+                }
+            }
+        }
     }
 
     val handleQueueStripSelect: (Int) -> Unit = { idx ->
         if (!skipLocked) {
             val targetTr = playerState.queue.getOrNull(idx)
-            launchSleeveDrop(track, latestPrimaryForDrop, latestSecondaryForDrop, playerState.currentIndex, targetTr, idx, true)
-            onSelectQueueIndex(idx)
+            launchCenteredSleeveDropAndCommit(
+                track,
+                latestPrimaryForDrop,
+                latestSecondaryForDrop,
+                playerState.currentIndex,
+                targetTr,
+                idx,
+                true,
+            ) {
+                onSelectQueueIndex(idx)
+            }
         }
     }
 
@@ -565,8 +638,16 @@ fun PlayerScreen(
         val prevIdx = playerState.prevTrackIndex()
         if (!skipLocked && !isRoomGuest && prevIdx != null && positionMsFlow.value <= 4_000L) {
             if (uiActions.isDesktop) {
-                launchSleeveDrop(track, latestPrimaryForDrop, latestSecondaryForDrop, playerState.currentIndex, playerState.queue.getOrNull(prevIdx), prevIdx, false)
-                onPrev()
+                launchCenteredSleeveDropAndCommit(
+                    track,
+                    latestPrimaryForDrop,
+                    latestSecondaryForDrop,
+                    playerState.currentIndex,
+                    playerState.queue.getOrNull(prevIdx),
+                    prevIdx,
+                    false,
+                    onPrev,
+                )
             } else {
                 buttonSwipeTrigger = (buttonSwipeTrigger.first + 1) to -1
             }
@@ -578,8 +659,16 @@ fun PlayerScreen(
         val nextIdx = playerState.nextTrackIndex()
         if (!skipLocked && !isRoomGuest && nextIdx != null) {
             if (uiActions.isDesktop) {
-                launchSleeveDrop(track, latestPrimaryForDrop, latestSecondaryForDrop, playerState.currentIndex, playerState.queue.getOrNull(nextIdx), nextIdx, false)
-                onNext()
+                launchCenteredSleeveDropAndCommit(
+                    track,
+                    latestPrimaryForDrop,
+                    latestSecondaryForDrop,
+                    playerState.currentIndex,
+                    playerState.queue.getOrNull(nextIdx),
+                    nextIdx,
+                    false,
+                    onNext,
+                )
             } else {
                 buttonSwipeTrigger = (buttonSwipeTrigger.first + 1) to 1
             }
@@ -1169,6 +1258,8 @@ fun PlayerScreen(
                             sleeveAnchorsInRoot[idx] = center
                             if (sizePx > 10f) sleeveSizePxRef[0] = sizePx
                         },
+                        onSleeveAnchorRemoved = { idx -> sleeveAnchorsInRoot.remove(idx) },
+                        pendingCenterRequest = queueCenterRequest.value,
                         modifier = Modifier
                             .fillMaxWidth()
                             .zIndex(3f),
@@ -1246,6 +1337,8 @@ fun PlayerScreen(
                         sleeveAnchorsInRoot[idx] = center
                         if (sizePx > 10f) sleeveSizePxRef[0] = sizePx
                     },
+                    onSleeveAnchorRemoved = { idx -> sleeveAnchorsInRoot.remove(idx) },
+                    pendingCenterRequest = queueCenterRequest.value,
                     modifier = Modifier.zIndex(3f),
                 )
 
@@ -3071,6 +3164,8 @@ private fun TopQueueBar(
     showSearchButton: Boolean = true,
     onCapsuleBoundsChanged: ((Rect) -> Unit)? = null,
     onSleeveAnchorChanged: ((Int, Offset, Float) -> Unit)? = null,
+    onSleeveAnchorRemoved: ((Int) -> Unit)? = null,
+    pendingCenterRequest: Pair<Int, CompletableDeferred<Unit>>? = null,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -3296,15 +3391,15 @@ private fun TopQueueBar(
             val latestOnMoveQueueTrack by rememberUpdatedState(onMoveQueueTrack)
             val viewportWidthPx by remember { derivedStateOf { rowState.layoutInfo.viewportSize.width } }
 
-            suspend fun centerOnCurrentAnchor(animate: Boolean) {
+            suspend fun centerOnQueueIndex(targetQueueIdx: Int, animate: Boolean) {
                 if (draggedKey != null || previewUpcoming.isEmpty()) return
                 val layoutInfo = rowState.layoutInfo
                 val vpW = layoutInfo.viewportSize.width
                 if (vpW <= 0) return
                 val itemW = layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: cardWidthPx
-                val targetVis = previewUpcoming.indexOfFirst { it.first == latestCurrentIndex }
+                val targetVis = previewUpcoming.indexOfFirst { it.first == targetQueueIdx }
                     .takeIf { it >= 0 }
-                    ?: latestSafeAnchor.coerceIn(0, previewUpcoming.lastIndex)
+                    ?: if (targetQueueIdx == latestCurrentIndex) latestSafeAnchor.coerceIn(0, previewUpcoming.lastIndex) else return
                 val (targetIdx, targetOffset) = computeCenteredQueueStripScrollTarget(
                     targetIndex = targetVis,
                     itemCount = previewUpcoming.size,
@@ -3324,6 +3419,23 @@ private fun TopQueueBar(
                     rowState.animateScrollToItem(targetIdx, targetOffset)
                 } else {
                     rowState.scrollToItem(targetIdx, targetOffset)
+                }
+            }
+
+            suspend fun centerOnCurrentAnchor(animate: Boolean) {
+                centerOnQueueIndex(latestCurrentIndex, animate)
+            }
+
+            LaunchedEffect(pendingCenterRequest) {
+                val req = pendingCenterRequest ?: return@LaunchedEffect
+                try {
+                    if (didInitialCenter && draggedKey == null && previewUpcoming.isNotEmpty()) {
+                        centerOnQueueIndex(req.first, animate = true)
+                        withFrameNanos { }
+                        withFrameNanos { }
+                    }
+                } finally {
+                    req.second.complete(Unit)
                 }
             }
 
@@ -3580,8 +3692,13 @@ private fun TopQueueBar(
                                     },
                                 ),
                         ) {
-                            val trackPlays = listeningStats.countFor(nextTrack.id, playStatsPeriod, 0)
-                            TopQueueUpcomingCard(
+                        val trackPlays = listeningStats.countFor(nextTrack.id, playStatsPeriod, 0)
+                        if (onSleeveAnchorRemoved != null) {
+                            DisposableEffect(idx) {
+                                onDispose { onSleeveAnchorRemoved(idx) }
+                            }
+                        }
+                        TopQueueUpcomingCard(
                                 nextTrack = nextTrack,
                                 compact = compact,
                                 isPersonalTop = personalTopTrackIds.contains(nextTrack.id),

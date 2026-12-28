@@ -25,11 +25,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -243,9 +241,11 @@ internal fun WeightedSpringDropOverlay(
         newThumbUrl?.let { ImageRequest.Builder(platformContext).data(it).size(200).build() }
     }
 
+    val minDiscScale = (run.sleeveSizePx / run.deckDiameterPx * 0.88f).coerceIn(0.14f, 0.38f)
+
     key(run.epoch) {
     Box(modifier = modifier.fillMaxSize()) {
-        // 1. Old vinyl disc retracting into rotated old sleeve (pure GPU clip + layer transform)
+        // 1. Old vinyl disc shrinking into the old sleeve center (no clipRect seam outside the sleeve).
         VinylDropDiscLayer(
             coverKey = run.oldCoverUrl,
             fallbackModel = oldCover200,
@@ -268,27 +268,15 @@ internal fun WeightedSpringDropOverlay(
             fixedBackdropOriginInRoot = run.deckTopLeftInRoot,
             freezeBackdrop = true,
             shaderSlot = 1,
-            clipModifier = Modifier.drawWithContent {
-                val p = computeWeightedSpringDropPose(run.progress.value)
-                if (p.oldDiscAlpha <= 0.01f) return@drawWithContent
-                if (p.oldRetract > 0.45f) {
-                    val mouth = computeSleeveMouthWorld(run.oldAnchorLocal, run.sleeveSizePx, p.oldSleeveAngleDeg, 0f)
-                    clipRect(top = (mouth.y - 4f).coerceIn(0f, size.height)) {
-                        this@drawWithContent.drawContent()
-                    }
-                } else {
-                    drawContent()
-                }
-            },
             transformModifier = Modifier.graphicsLayer {
                 val p = computeWeightedSpringDropPose(run.progress.value)
-                val mouth = computeSleeveMouthWorld(run.oldAnchorLocal, run.sleeveSizePx, p.oldSleeveAngleDeg, 0f)
-                val ox = run.deckCenterLocal.x + (mouth.x - run.deckCenterLocal.x) * p.oldRetract
-                val oy = run.deckCenterLocal.y + ((mouth.y - run.sleeveSizePx * 0.14f) - run.deckCenterLocal.y) * p.oldRetract
+                val ox = run.deckCenterLocal.x + (run.oldAnchorLocal.x - run.deckCenterLocal.x) * p.oldRetract
+                val oy = run.deckCenterLocal.y + (run.oldAnchorLocal.y - run.deckCenterLocal.y) * p.oldRetract
+                val s = 1f - (1f - minDiscScale) * p.oldRetract
                 translationX = ox - run.deckDiameterPx * 0.5f
                 translationY = oy - run.deckDiameterPx * 0.5f
-                scaleX = p.oldDiscScale
-                scaleY = p.oldDiscScale
+                scaleX = s
+                scaleY = s
                 alpha = p.oldDiscAlpha
             },
         )
@@ -310,7 +298,7 @@ internal fun WeightedSpringDropOverlay(
             accentProvider = { run.oldAccent },
         )
 
-        // 3. New vinyl disc ejecting from rotated new sleeve mouth onto turntable center
+        // 3. New vinyl disc emerging from inside the new sleeve onto turntable center (no clipRect seam).
         VinylDropDiscLayer(
             coverKey = run.newCoverUrl,
             fallbackModel = newCover200,
@@ -332,28 +320,16 @@ internal fun WeightedSpringDropOverlay(
             fixedBackdropOriginInRoot = run.deckTopLeftInRoot,
             freezeBackdrop = false,
             shaderSlot = 2,
-            clipModifier = Modifier.drawWithContent {
-                val p = computeWeightedSpringDropPose(run.progress.value)
-                if (p.newEject < 0.42f) {
-                    val mouth = computeSleeveMouthWorld(run.newAnchorLocal, run.sleeveSizePx, p.newSleeveAngleDeg, p.newSleeveLift)
-                    clipRect(top = (mouth.y - 3f).coerceIn(0f, size.height)) {
-                        this@drawWithContent.drawContent()
-                    }
-                } else {
-                    drawContent()
-                }
-            },
             transformModifier = Modifier.graphicsLayer {
                 val p = computeWeightedSpringDropPose(run.progress.value)
-                val mouth = computeSleeveMouthWorld(run.newAnchorLocal, run.sleeveSizePx, p.newSleeveAngleDeg, p.newSleeveLift)
                 val ejectClamped = p.newEject.coerceIn(0f, 1f)
-                val nx = mouth.x + (run.deckCenterLocal.x - mouth.x) * ejectClamped
-                val startY = mouth.y - run.sleeveSizePx * 0.08f
-                val ny = startY + (run.deckCenterLocal.y - startY) * p.newEject
+                val nx = run.newAnchorLocal.x + (run.deckCenterLocal.x - run.newAnchorLocal.x) * ejectClamped
+                val ny = run.newAnchorLocal.y + (run.deckCenterLocal.y - run.newAnchorLocal.y) * p.newEject
+                val s = minDiscScale + (1f - minDiscScale) * p.newEject.coerceIn(0f, 1.08f)
                 translationX = nx - run.deckDiameterPx * 0.5f
                 translationY = ny - run.deckDiameterPx * 0.5f
-                scaleX = p.newDiscScale
-                scaleY = p.newDiscScale
+                scaleX = s
+                scaleY = s
                 // Keep 0.001f (0/255 in RGBA8) before u=0.38 so Skia warms the shader & layers on frame 0.
                 alpha = p.newDiscAlpha.coerceAtLeast(0.001f)
             },
@@ -397,7 +373,6 @@ private fun VinylDropDiscLayer(
     fixedBackdropOriginInRoot: Offset,
     freezeBackdrop: Boolean,
     shaderSlot: Int,
-    clipModifier: Modifier,
     transformModifier: Modifier,
 ) {
     val density = LocalDensity.current
@@ -406,8 +381,7 @@ private fun VinylDropDiscLayer(
     val labelOffsetX = with(density) { (platterCenter.x - platterRadius * activeLabelFrac).toDp() }
     val labelOffsetY = with(density) { (platterCenter.y - platterRadius * activeLabelFrac).toDp() }
 
-    Box(modifier = Modifier.fillMaxSize().then(clipModifier)) {
-        Box(modifier = Modifier.size(deckSizeDp).then(transformModifier)) {
+    Box(modifier = Modifier.size(deckSizeDp).then(transformModifier)) {
             // Static disc angle + fixed backdrop root origin stop per-frame RenderEffect/layer rebuilds during flight.
             PlatformVinylDiscSurface(
                 platterCenter = platterCenter,
@@ -465,7 +439,6 @@ private fun VinylDropDiscLayer(
                 }
             }
         }
-    }
 }
 
 @Composable
