@@ -189,6 +189,7 @@ import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.PlayerState
 import com.platter.music.playback.RoomNoticeType
 import com.platter.music.playback.RoomSyncRules
+import com.platter.music.platform.LocalDesktopTitleBarInset
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.desktopRightClick
@@ -921,10 +922,11 @@ internal fun DesktopSidebar(
                 shapeOverride = androidx.compose.ui.graphics.RectangleShape,
             ),
     ) {
+        val titleBarInset = LocalDesktopTitleBarInset.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 14.dp),
+                .padding(start = 8.dp, end = 8.dp, top = 14.dp + titleBarInset, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(

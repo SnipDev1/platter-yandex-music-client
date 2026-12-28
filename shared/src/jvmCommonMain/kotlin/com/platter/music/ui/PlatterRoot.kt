@@ -219,6 +219,7 @@ import com.platter.music.playback.RoomSyncRules
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.platter.music.platform.DesktopShortcutAction
 import com.platter.music.platform.LocalDesktopShortcuts
+import com.platter.music.platform.LocalDesktopTitleBarInset
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
@@ -741,6 +742,44 @@ fun PlatterRoot(
                 .getOrNull()
                 ?.let { raw -> formatYandexCoverUrl(raw, 200) }
             if (fetched != null) value = fetched
+        }
+    }
+    val currentArtistRefs = playerState.currentTrack?.artistRefs.orEmpty()
+    val currentArtistIdsKey = remember(currentArtistRefs) { currentArtistRefs.map { it.id } }
+    val currentArtistAvatarUrls by produceState<Map<Long, String>>(
+        initialValue = emptyMap(),
+        key1 = currentArtistIdsKey,
+        key2 = uiActions.isDesktop,
+    ) {
+        if (!uiActions.isDesktop || currentArtistRefs.isEmpty()) {
+            value = emptyMap()
+            return@produceState
+        }
+        val known = linkedMapOf<Long, String>()
+        val missing = mutableListOf<Long>()
+        for (ref in currentArtistRefs) {
+            val id = ref.id
+            if (id <= 0L || known.containsKey(id)) continue
+            val cached = app.repository.getKnownArtistAvatarUrl(id, 600)
+                ?: latestCrates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == id }?.coverUrl(600)
+                ?: formatYandexCoverUrl(
+                    latestListeningStats.topArtists.firstOrNull { it.artistId == id }?.coverUri,
+                    600,
+                )
+            if (cached != null) known[id] = cached else missing += id
+        }
+        value = known.toMap()
+        if (missing.isNotEmpty()) {
+            val updated = known.toMutableMap()
+            for (id in missing) {
+                val fetched = runCatching { app.repository.getArtistAvatar(id) }
+                    .getOrNull()
+                    ?.let { raw -> formatYandexCoverUrl(raw, 600) }
+                if (fetched != null) {
+                    updated[id] = fetched
+                    value = updated.toMap()
+                }
+            }
         }
     }
 
@@ -1811,6 +1850,7 @@ fun PlatterRoot(
     val stableLiveAccentProvider = remember { { latestLiveAccentEvaluator() } }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val desktopTitleBarInset = LocalDesktopTitleBarInset.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bgBackdrop = rememberLiquidGlassBackdrop()
     val discBackdrop = rememberLiquidGlassBackdrop()
@@ -2545,6 +2585,7 @@ fun PlatterRoot(
                                         }
                                     },
                                     artistAvatarUrl = currentArtistAvatarUrl,
+                                    artistAvatarUrls = currentArtistAvatarUrls,
                                     onCycleRepeat = { app.playbackController.cycleRepeatMode() },
                                     onSetRepeatMode = { mode -> app.playbackController.setRepeatMode(mode) },
                                     onShuffleQueue = { app.playbackController.shuffleQueue() },
@@ -3783,7 +3824,7 @@ fun PlatterRoot(
                     mainPagerArea(
                         Modifier
                             .fillMaxSize()
-                            .padding(start = 58.dp),
+                            .padding(start = 58.dp, top = desktopTitleBarInset),
                     )
                 } else if (isLandscape) {
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -3815,11 +3856,12 @@ fun PlatterRoot(
                         mainPagerArea(
                             Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
+                                .fillMaxHeight()
+                                .padding(top = desktopTitleBarInset),
                         )
                     }
                 } else {
-                    mainPagerArea(Modifier.fillMaxSize())
+                    mainPagerArea(Modifier.fillMaxSize().padding(top = desktopTitleBarInset))
                 }
             }
 
@@ -3861,6 +3903,7 @@ fun PlatterRoot(
                             }
                             .background(Color.Black.copy(alpha = 0.24f)),
                     )
+                    Box(modifier = Modifier.fillMaxSize().padding(top = desktopTitleBarInset)) {
                     SearchScreen(
                         results = searchResults,
                         isSearching = isSearching,
@@ -3921,6 +3964,7 @@ fun PlatterRoot(
                         onDragTracksToQueueCancel = if (!editQueueLocked) handleDragTracksToQueueCancel else null,
                         bottomContentPadding = scrollBottomClearance,
                     )
+                    }
                 }
             }
 
@@ -4376,6 +4420,7 @@ fun PlatterRoot(
             },
             modifier = Modifier.fillMaxSize().zIndex(27f),
         ) { _, triggerDismiss ->
+            Box(modifier = Modifier.fillMaxSize().padding(top = desktopTitleBarInset)) {
             PlatterSocialHubHost(
                     app = app,
                     friendsState = friendsState,
@@ -4412,6 +4457,7 @@ fun PlatterRoot(
                     onHomeRouteChanged = { onHome -> socialCanSwipeDismiss = onHome },
                     onDismiss = triggerDismiss,
                 )
+            }
         }
 
         PlatterHolidayBlizzardGate(
@@ -5625,7 +5671,7 @@ private fun PlatterSettingsOverlay(
                         app.repository.logout()
                     }
                 },
-                topContentPadding = statusTop + 62.dp,
+                topContentPadding = statusTop + LocalDesktopTitleBarInset.current + 62.dp,
                 bottomContentPadding = navBottom + 20.dp,
             )
         }
@@ -5635,6 +5681,7 @@ private fun PlatterSettingsOverlay(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
+                .padding(top = LocalDesktopTitleBarInset.current)
                 .statusBarsPadding()
                 .displayCutoutPadding()
                 .padding(horizontal = 14.dp, vertical = 8.dp),

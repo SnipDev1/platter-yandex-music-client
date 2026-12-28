@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,15 +81,19 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -153,12 +159,14 @@ import com.platter.music.domain.PlayStatsPeriod
 import com.platter.music.domain.model.ArtistRef
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
+import com.platter.music.domain.model.LyricsResult
 import com.platter.music.domain.model.RepeatMode
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.playback.ListeningRoomState
 import com.platter.music.playback.PlayerState
+import com.platter.music.playback.ServerAsrState
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatterHaptic
@@ -287,6 +295,7 @@ fun PlayerScreen(
     onEditLyrics: (() -> Unit)? = null,
     onOpenCustomLyrics: (() -> Unit)? = null,
     artistAvatarUrl: String? = null,
+    artistAvatarUrls: Map<Long, String> = emptyMap(),
     onCycleRepeat: () -> Unit = {},
     onSetRepeatMode: (RepeatMode) -> Unit = {},
     onShuffleQueue: () -> Unit = {},
@@ -667,8 +676,14 @@ fun PlayerScreen(
                         }
 
                         if (desktopInlineMode) {
-                            // Desktop right column: inline Lyrics live between top strip and seekbar,
-                            // and opening the Queue lays non-modally directly over that slot.
+                            // Desktop right column: inline Lyrics live between top strip and seekbar;
+                            // when no lyrics are shown or available, large circular artist avatars fill that space.
+                            val hasLyricsToShow = showLyrics && (
+                                playerState.isLyricsLoading ||
+                                    playerState.lyricsResult is LyricsResult.Synced ||
+                                    playerState.lyricsResult is LyricsResult.Plain
+                                )
+                            val showDesktopArtistAvatars = track != null && !hasLyricsToShow
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -684,7 +699,7 @@ fun PlayerScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.fillMaxSize(),
-                                    verticalArrangement = if (showLyrics) {
+                                    verticalArrangement = if (showLyrics || showDesktopArtistAvatars) {
                                         Arrangement.spacedBy(6.dp)
                                     } else {
                                         Arrangement.Center
@@ -701,7 +716,7 @@ fun PlayerScreen(
                                             onTakeOver = onTakeOverRemotePlayback,
                                         )
                                     }
-                                    if (showLyrics) {
+                                    if (hasLyricsToShow) {
                                         LyricsOverlay(
                                             lyricsResult = playerState.lyricsResult,
                                             isLoading = playerState.isLyricsLoading,
@@ -718,6 +733,25 @@ fun PlayerScreen(
                                                 .fillMaxWidth()
                                                 .weight(1f),
                                         )
+                                    } else if (track != null) {
+                                        DesktopLargeArtistAvatars(
+                                            track = track,
+                                            fallbackAvatarUrl = artistAvatarUrl,
+                                            artistAvatarUrls = artistAvatarUrls,
+                                            onOpenArtist = onOpenArtist,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .weight(1f),
+                                        )
+                                        if (showLyrics && playerState.lyricsResult is LyricsResult.Unavailable) {
+                                            DesktopUnavailableLyricsActions(
+                                                asrState = playerState.serverAsrState,
+                                                onRecognizeLyrics = onRecognizeLyrics,
+                                                onCancelRecognizeLyrics = onCancelRecognizeLyrics,
+                                                onEditLyrics = onEditLyrics,
+                                                onOpenCustomLyrics = onOpenCustomLyrics,
+                                            )
+                                        }
                                     }
                                     PlayerTrackMetaAboveSeekbar(
                                         track = track,
@@ -725,7 +759,7 @@ fun PlayerScreen(
                                         durationMs = playerState.durationMs,
                                         seekPreviewMs = seekPreviewMs,
                                         showRoomLockBadge = isGuestLocked,
-                                        compact = compactLandscape || showLyrics,
+                                        compact = compactLandscape || hasLyricsToShow,
                                         onOpenAlbum = { track?.let(onOpenAlbum) },
                                         onOpenArtists = openTrackArtist,
                                     )
@@ -1611,6 +1645,222 @@ private fun PlayerDeckStage(
             discBackMenuContent?.invoke(deckSize)
             MoodForegroundSlot(zIndex = 9.5f)
             HolidaySnowDepthSlot(plane = 1, zIndex = 10f, ownerPage = 0)
+        }
+    }
+}
+
+internal fun computeDesktopArtistAvatarLayout(
+    artistCount: Int,
+    maxWidthDp: Float,
+    maxHeightDp: Float,
+): Pair<Float, Float> {
+    val n = artistCount.coerceIn(1, 5)
+    val availW = (maxWidthDp - 24f).coerceAtLeast(56f)
+    val availH = (maxHeightDp - 16f).coerceAtLeast(56f)
+    if (n == 1) {
+        return minOf(availW, availH).coerceIn(56f, 340f) to 0f
+    }
+    val gap = if (n == 2) 16f else 12f
+    val byWidth = (availW - gap * (n - 1)) / n
+    val raw = minOf(availH, byWidth)
+    return if (raw < 88f) {
+        val diameter = minOf(availH, availW / (1f + (n - 1) * 0.82f)).coerceIn(56f, 340f)
+        diameter to -(diameter * 0.18f)
+    } else {
+        raw.coerceIn(56f, 340f) to gap
+    }
+}
+
+@Composable
+private fun DesktopLargeArtistAvatars(
+    track: Track,
+    fallbackAvatarUrl: String?,
+    artistAvatarUrls: Map<Long, String>,
+    onOpenArtist: (Long, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val refs = remember(track.artistRefs) { track.artistRefs.distinctBy { it.id }.take(5) }
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        val count = refs.size.coerceAtLeast(1)
+        val (diameterDp, spacingDp) = computeDesktopArtistAvatarLayout(
+            artistCount = count,
+            maxWidthDp = maxWidth.value,
+            maxHeightDp = maxHeight.value,
+        )
+        val diameter = diameterDp.dp
+        val borderStroke = Color.White.copy(alpha = 0.22f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacingDp.dp),
+        ) {
+            if (refs.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(diameter)
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .border(1.5.dp, borderStroke, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!fallbackAvatarUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = fallbackAvatarUrl,
+                            contentDescription = track.artists,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(diameter * 0.44f),
+                        )
+                    }
+                }
+            } else {
+                refs.forEachIndexed { idx, ref ->
+                    val url = artistAvatarUrls[ref.id] ?: if (idx == 0) fallbackAvatarUrl else null
+                    Box(
+                        modifier = Modifier
+                            .size(diameter)
+                            .clip(CircleShape)
+                            .background(colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .border(1.5.dp, borderStroke, CircleShape)
+                            .clickable(enabled = ref.id > 0L) { onOpenArtist(ref.id, ref.name) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!url.isNullOrBlank()) {
+                            AsyncImage(
+                                model = url,
+                                contentDescription = ref.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(diameter * 0.44f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DesktopUnavailableLyricsActions(
+    asrState: ServerAsrState,
+    onRecognizeLyrics: (() -> Unit)?,
+    onCancelRecognizeLyrics: (() -> Unit)?,
+    onEditLyrics: (() -> Unit)?,
+    onOpenCustomLyrics: (() -> Unit)?,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalPlatterStrings.current
+    val activePreparing = asrState as? ServerAsrState.Preparing
+    val activeUploading = asrState as? ServerAsrState.Uploading
+    val activeQueued = asrState as? ServerAsrState.Queued
+    val activeProcessing = asrState as? ServerAsrState.Processing
+    val activeError = asrState as? ServerAsrState.Error
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (activePreparing != null || activeUploading != null || activeQueued != null || activeProcessing != null) {
+            val statusText = when {
+                activePreparing != null -> strings.lyricsPreparingServerMsg()
+                activeUploading != null -> strings.lyricsUploadingServerMsg(activeUploading.progressPct)
+                activeQueued != null -> strings.lyricsQueueStatusMsg(activeQueued.position, activeQueued.queueTotal, activeQueued.etaSeconds)
+                activeProcessing != null -> strings.lyricsProcessingStatusMsg(activeProcessing.progressPct, activeProcessing.etaSeconds)
+                else -> ""
+            }
+            val barProgress = when {
+                activeUploading != null -> activeUploading.progressPct / 100f
+                activeProcessing != null -> activeProcessing.progressPct / 100f
+                else -> null
+            }
+            Text(
+                text = statusText,
+                fontSize = 11.5.sp,
+                color = colorScheme.primary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            if (barProgress != null) {
+                LinearProgressIndicator(
+                    progress = { barProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(0.60f).height(3.dp).clip(CircleShape),
+                    color = colorScheme.primary,
+                    trackColor = colorScheme.outline.copy(alpha = 0.35f),
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(0.60f).height(3.dp).clip(CircleShape),
+                    color = colorScheme.primary,
+                    trackColor = colorScheme.outline.copy(alpha = 0.35f),
+                )
+            }
+            if (onCancelRecognizeLyrics != null) {
+                TextButton(onClick = onCancelRecognizeLyrics) {
+                    Text(strings.cancel, fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            if (activeError != null) {
+                Text(
+                    text = activeError.message,
+                    fontSize = 11.sp,
+                    color = colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (onRecognizeLyrics != null) {
+                    OutlinedButton(
+                        onClick = onRecognizeLyrics,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) {
+                        Text(strings.recognizeLyricsBtn(), fontSize = 11.5.sp)
+                    }
+                }
+                if (onEditLyrics != null) {
+                    TextButton(
+                        onClick = onEditLyrics,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) {
+                        Text(strings.addLyricsManuallyAction(), fontSize = 11.5.sp, color = colorScheme.onSurface)
+                    }
+                }
+                if (onOpenCustomLyrics != null) {
+                    TextButton(
+                        onClick = onOpenCustomLyrics,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) {
+                        Text(strings.customLyricsTitle(), fontSize = 11.5.sp, color = colorScheme.primary)
+                    }
+                }
+            }
         }
     }
 }

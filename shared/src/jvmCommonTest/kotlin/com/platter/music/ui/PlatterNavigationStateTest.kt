@@ -6,6 +6,7 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.distinctAlbumsById
 import com.platter.music.ui.components.shouldDismissHorizontalOverlay
+import com.platter.music.ui.player.computeDesktopArtistAvatarLayout
 import com.platter.music.ui.player.extractAlbumArtistDisplay
 import com.platter.music.ui.player.resolveCrateHeaderPrefix
 import com.platter.music.ui.player.shouldIgnorePlayerEdgeSwipe
@@ -176,5 +177,23 @@ class PlatterNavigationStateTest {
         assertTrue(shouldDismissHorizontalOverlay(progress = 0.96f, velocityX = -500f, swipeLeft = true))
         assertFalse(shouldDismissHorizontalOverlay(progress = 0.92f, velocityX = -100f, swipeLeft = true))
         assertTrue(shouldDismissHorizontalOverlay(progress = 0.96f, velocityX = 500f, swipeLeft = false))
+    }
+
+    @Test
+    fun computeDesktopArtistAvatarLayout_maximizesSizeAndOverlapsWhenTight() {
+        val (singleD, singleGap) = computeDesktopArtistAvatarLayout(artistCount = 1, maxWidthDp = 420f, maxHeightDp = 280f)
+        assertEquals(264f, singleD, 0.01f)
+        assertEquals(0f, singleGap, 0.01f)
+
+        val (cappedD, _) = computeDesktopArtistAvatarLayout(artistCount = 1, maxWidthDp = 900f, maxHeightDp = 600f)
+        assertEquals(340f, cappedD, 0.01f)
+
+        val (pairD, pairGap) = computeDesktopArtistAvatarLayout(artistCount = 2, maxWidthDp = 400f, maxHeightDp = 240f)
+        assertEquals(180f, pairD, 0.01f)
+        assertEquals(16f, pairGap, 0.01f)
+
+        val (tightD, tightGap) = computeDesktopArtistAvatarLayout(artistCount = 4, maxWidthDp = 300f, maxHeightDp = 200f)
+        assertTrue(tightD >= 56f)
+        assertTrue(tightGap < 0f)
     }
 }

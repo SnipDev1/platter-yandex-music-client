@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import coil3.PlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -351,6 +352,7 @@ enum class DesktopShortcutAction {
 }
 
 val LocalDesktopShortcuts = staticCompositionLocalOf<Flow<DesktopShortcutAction>?> { null }
+val LocalDesktopTitleBarInset = staticCompositionLocalOf { 0.dp }
 
 @Composable
 expect fun PlatformVerticalScrollbar(

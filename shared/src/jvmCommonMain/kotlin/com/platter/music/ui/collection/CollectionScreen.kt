@@ -159,6 +159,7 @@ import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.WaveTuning
 import com.platter.music.playback.FriendsUiState
+import com.platter.music.platform.LocalDesktopTitleBarInset
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
@@ -1838,6 +1839,7 @@ internal fun AllAlbumsSheet(
                 .width(maxSheetW)
                 .heightIn(max = maxSheetH)
                 .imePadding()
+                .padding(top = LocalDesktopTitleBarInset.current)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .displayCutoutPadding()

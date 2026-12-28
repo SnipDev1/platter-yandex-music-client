@@ -3,7 +3,6 @@ package com.platter.music.desktop
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.window.WindowDraggableArea
-import androidx.compose.material3.Text
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
@@ -39,9 +37,6 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -91,6 +86,7 @@ import com.platter.music.platform.DesktopShortcutAction
 import com.platter.music.platform.LocalDesktopBackDispatcher
 import com.platter.music.platform.LocalDesktopJcefDir
 import com.platter.music.platform.LocalDesktopShortcuts
+import com.platter.music.platform.LocalDesktopTitleBarInset
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import com.platter.music.platform.PlaybackBackend
@@ -623,11 +619,12 @@ fun main(args: Array<String>) {
                 LocalDesktopBackDispatcher provides backDispatcher,
                 LocalDesktopJcefDir provides paths.jcefDir,
                 LocalDesktopShortcuts provides shortcutBus,
+                LocalDesktopTitleBarInset provides DESKTOP_TITLE_BAR_HEIGHT,
                 LocalPlatterAnimationsActive provides (windowVisible && !windowState.isMinimized),
             ) {
-                Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1117))) {
+                Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1117))) {
+                    PlatterAppScreen(container = container)
                     DesktopTitleBar(
-                        title = windowTitle,
                         isMaximized = windowState.placement == WindowPlacement.Maximized,
                         onMinimize = { windowState.isMinimized = true },
                         onToggleMaximize = {
@@ -650,63 +647,43 @@ fun main(args: Array<String>) {
                                 content()
                             }
                         },
+                        modifier = Modifier.align(Alignment.TopCenter),
                     )
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        PlatterAppScreen(container = container)
-                    }
                 }
             }
         }
     }
 }
 
+private val DESKTOP_TITLE_BAR_HEIGHT = 30.dp
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun androidx.compose.ui.window.FrameWindowScope.DesktopTitleBar(
-    title: String,
     isMaximized: Boolean,
     onMinimize: () -> Unit,
     onToggleMaximize: () -> Unit,
     onClose: () -> Unit,
     draggableContent: @Composable androidx.compose.foundation.layout.RowScope.(@Composable () -> Unit) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(30.dp)
-            .background(Color(0xFF10131A)),
+            .height(DESKTOP_TITLE_BAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         draggableContent {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    text = title,
-                    color = Color(0xFFE6EAF2).copy(alpha = 0.72f),
-                    fontSize = 11.5.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            // Keep completely free of click handlers so WindowDraggableArea receives press & drag.
+            Box(modifier = Modifier.fillMaxSize())
         }
         Row(
             modifier = Modifier.fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val glyphTint = Color(0xFFE6EAF2)
+            val glyphTint = Color(0xFFE6EAF2).copy(alpha = 0.88f)
             TitleBarButton(
-                hoverColor = Color.White.copy(alpha = 0.12f),
+                hoverColor = Color.White.copy(alpha = 0.14f),
                 onClick = onMinimize,
             ) {
                 Canvas(modifier = Modifier.size(10.dp)) {
@@ -715,23 +692,28 @@ private fun androidx.compose.ui.window.FrameWindowScope.DesktopTitleBar(
                 }
             }
             TitleBarButton(
-                hoverColor = Color.White.copy(alpha = 0.12f),
+                hoverColor = Color.White.copy(alpha = 0.14f),
                 onClick = onToggleMaximize,
             ) {
                 Canvas(modifier = Modifier.size(10.dp)) {
-                    val stroke = Stroke(width = 1.25.dp.toPx())
+                    val sw = 1.25.dp.toPx()
+                    val stroke = Stroke(width = sw)
                     if (isMaximized) {
-                        val back = size.width * 0.72f
-                        drawRect(glyphTint, topLeft = Offset(size.width - back, 0f), size = Size(back, back), style = stroke)
-                        drawRect(Color(0xFF10131A), topLeft = Offset(0f, size.height - back), size = Size(back, back))
-                        drawRect(glyphTint, topLeft = Offset(0f, size.height - back), size = Size(back, back), style = stroke)
+                        val back = size.width * 0.70f
+                        val bx = size.width - back
+                        val fy = size.height - back
+                        drawRect(glyphTint, topLeft = Offset(0f, fy), size = Size(back, back), style = stroke)
+                        drawLine(glyphTint, Offset(bx, 0f), Offset(size.width, 0f), strokeWidth = sw, cap = StrokeCap.Square)
+                        drawLine(glyphTint, Offset(size.width, 0f), Offset(size.width, back), strokeWidth = sw, cap = StrokeCap.Square)
+                        drawLine(glyphTint, Offset(bx, 0f), Offset(bx, fy), strokeWidth = sw, cap = StrokeCap.Square)
+                        drawLine(glyphTint, Offset(back, back), Offset(size.width, back), strokeWidth = sw, cap = StrokeCap.Square)
                     } else {
                         drawRect(glyphTint, topLeft = Offset(0f, 0f), size = size, style = stroke)
                     }
                 }
             }
             TitleBarButton(
-                hoverColor = Color(0xFFE81123),
+                hoverColor = Color(0xFFE81123).copy(alpha = 0.90f),
                 onClick = onClose,
             ) {
                 Canvas(modifier = Modifier.size(10.dp)) {
