@@ -176,9 +176,7 @@ import com.platter.music.ui.components.TopAlbumsSection
 import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.TopTracksSection
 import com.platter.music.ui.components.VinylTrackCover
-import com.platter.music.ui.components.likedPulseBorderAndTint
 import com.platter.music.ui.components.medalMetallicBrush
-import com.platter.music.ui.components.rememberLikedPulseAlphaState
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.toChatAttachment
 import com.platter.music.ui.components.trackTextInputFocus
@@ -2194,17 +2192,15 @@ fun CollectionCard(
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
-    val isPulsingLiked = crate.type == CrateType.ALBUM && isLiked
-    val pulseAlphaState = rememberLikedPulseAlphaState(enabled = isPulsingLiked)
     val glassCardShape = RoundedCornerShape(22.dp)
     val coverShape = RoundedCornerShape(15.dp)
     val glassFill = if (deckColors.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.36f)
     val goldBorderBrush = remember { medalMetallicBrush(DiscMedalStyle.GOLD) }
-    val cardBorder = remember(isPulsingLiked, isPopular, deckColors.isDark) {
-        when {
-            isPulsingLiked -> null
-            isPopular -> BorderStroke(1.5.dp, goldBorderBrush)
-            else -> BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f))
+    val cardBorder = remember(isPopular, deckColors.isDark) {
+        if (isPopular) {
+            BorderStroke(1.5.dp, goldBorderBrush)
+        } else {
+            BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f))
         }
     }
     val crateDisplayTitle = strings.crateTitle(crate)
@@ -2213,12 +2209,6 @@ fun CollectionCard(
     Surface(
         modifier = modifier
             .then(glassDecorator?.invoke(glassCardShape, 22.dp, deckColors.isDark, false, null) ?: Modifier)
-            .likedPulseBorderAndTint(
-                enabled = isPulsingLiked,
-                alphaState = pulseAlphaState,
-                cornerRadius = 22.dp,
-                borderWidth = 1.8.dp,
-            )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,

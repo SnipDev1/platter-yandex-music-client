@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -1244,11 +1245,13 @@ fun <T : Any> PlatterLayeredOverlayHost(
     dimBehind: Boolean = true,
     onProgressChanged: (Float) -> Unit = {},
     onDismissRequest: (() -> Unit)? = null,
+    externalProgress: Animatable<Float, AnimationVector1D>? = null,
     modifier: Modifier = Modifier,
     content: @Composable (value: T, triggerDismiss: () -> Unit) -> Unit,
 ) {
     var retained by remember { mutableStateOf<T?>(target) }
-    val progress = remember { Animatable(0f) }
+    val internalProgress = remember { Animatable(0f) }
+    val progress = externalProgress ?: internalProgress
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val latestOnProgress by rememberUpdatedState(onProgressChanged)

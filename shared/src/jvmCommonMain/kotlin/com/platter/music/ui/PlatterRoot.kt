@@ -445,6 +445,7 @@ fun PlatterRoot(
     val recapRevealState = remember { mutableFloatStateOf(0f) }
     val holidayRecapRevealState = remember { mutableFloatStateOf(0f) }
     val socialRevealState = remember { mutableFloatStateOf(0f) }
+    val socialOverlayProgress = remember { Animatable(0f) }
     var pagerScrollJob by remember { mutableStateOf<Job?>(null) }
     var pagerScrollTarget by remember { mutableIntStateOf(-1) }
     var draggedEnqueueTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -3303,8 +3304,8 @@ fun PlatterRoot(
                 recapRevealState.floatValue >= 0.999f ||
                 holidayRecapRevealState.floatValue >= 0.999f ||
                 rztRevealState.floatValue >= 0.999f ||
-                socialRevealState.floatValue >= 0.999f ||
                 effectiveSearchReveal >= 0.999f
+            val socialOccluded = socialRevealState.floatValue >= 0.999f
             val visibleAmbientUrls = remember(curAmbientUrl, prevAmbientUrl, nextAmbientUrl) {
                 listOfNotNull(curAmbientUrl, prevAmbientUrl, nextAmbientUrl).distinct()
             }
@@ -3629,12 +3630,14 @@ fun PlatterRoot(
             val needsDiscBackdrop by remember(
                 settings.moderateGlassEnabled,
                 mainAreaOccluded,
+                socialOccluded,
                 isPlayerVisibleInPager,
                 discLyricsOccluded,
             ) {
                 derivedStateOf {
                     !settings.moderateGlassEnabled &&
                         !mainAreaOccluded &&
+                        !socialOccluded &&
                         isPlayerVisibleInPager &&
                         !discLyricsOccluded
                 }
@@ -3643,6 +3646,7 @@ fun PlatterRoot(
             val needsFullRhythm = showHolidayRecap || (
                 LocalPlatterAnimationsActive.current &&
                     !mainAreaOccluded &&
+                    !socialOccluded &&
                     !showingModalQueueSheet &&
                     !showWaveTuner &&
                     !showListeningRoom &&
@@ -3654,6 +3658,7 @@ fun PlatterRoot(
             val needsRhythmAnalysis = showHolidayRecap || (
                 LocalPlatterAnimationsActive.current &&
                     !mainAreaOccluded &&
+                    !socialOccluded &&
                     !showRecap &&
                     activeRztTrack == null
                 )
@@ -3704,7 +3709,7 @@ fun PlatterRoot(
                     val auroraFallbackPrimary = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary
                     val auroraFallbackSecondary = playerState.coverSecondaryArgb?.let(::Color) ?: colorScheme.secondary
                     LivingLightAuroraBackground(
-                        isPlaying = playerState.isPlaying,
+                        isPlaying = playerState.isPlaying && !isSocialSettled,
                         rhythmProvider = rhythmProvider,
                         originPxProvider = discOriginPxProvider,
                         primaryColor = auroraFallbackPrimary,
@@ -3748,10 +3753,10 @@ fun PlatterRoot(
             }
 
             PlatterHolidayAmbientLayers(
-                enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings && !mainAreaOccluded,
+                enabled = holidayUiActive && !showRecap && !showHolidayRecap && !showSettings && !mainAreaOccluded && !socialOccluded,
                 isDark = deckColors.isDark,
                 isLandscape = isLandscape,
-                animationsActive = LocalPlatterAnimationsActive.current && !mainAreaOccluded,
+                animationsActive = LocalPlatterAnimationsActive.current && !mainAreaOccluded && !socialOccluded,
                 isPlaying = playerState.isPlaying,
                 rhythmProvider = rhythmProvider,
                 likeBlizzardEpoch = likeBlizzardEpoch,
@@ -3759,7 +3764,7 @@ fun PlatterRoot(
             )
 
             Box(
-                modifier = (if (mainAreaOccluded) {
+                modifier = (if (mainAreaOccluded || socialOccluded) {
                     Modifier
                         .fillMaxSize()
                         .drawWithContent {}
@@ -3767,7 +3772,7 @@ fun PlatterRoot(
                 } else {
                     Modifier.fillMaxSize()
                 }).graphicsLayer {
-                    val leftPushP = maxOf(socialRevealState.floatValue, settingsRevealState.floatValue)
+                    val leftPushP = maxOf(socialOverlayProgress.value, settingsRevealState.floatValue)
                     val rightPushP = maxOf(effectiveSearchReveal, rztRevealState.floatValue)
                     translationX = size.width * (leftPushP - rightPushP)
                     scaleX = 1f
@@ -4005,6 +4010,7 @@ fun PlatterRoot(
                 },
                 onOpenSocial = {
                     desktopSidebarExpanded = false
+                    showSearch = false
                     socialHubInitialTab = if (roomState.isActive) 1 else 0
                     socialInitialRoute = SocialDrawerRoute.Home
                     showListeningRoom = true
@@ -4015,7 +4021,10 @@ fun PlatterRoot(
                 },
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .zIndex(15f),
+                    .zIndex(15f)
+                    .graphicsLayer {
+                        translationX = rootBoundsWidthRef.value * socialOverlayProgress.value
+                    },
             )
         }
 
@@ -4137,7 +4146,7 @@ fun PlatterRoot(
                         val w = rootBoundsWidthRef.value.takeIf { it > 0f } ?: size.width
                         val searchCovered = openedArtistId != null || openedCrate != null || activeAllAlbumsRequest != null
                         val effSearch = if (searchCovered) 0f else searchRevealState.floatValue
-                        val leftPushP = maxOf(socialRevealState.floatValue, settingsRevealState.floatValue)
+                        val leftPushP = maxOf(socialOverlayProgress.value, settingsRevealState.floatValue)
                         val rightPushP = maxOf(effSearch, rztRevealState.floatValue)
                         translationX = w * (leftPushP - rightPushP)
                     },
@@ -4356,6 +4365,7 @@ fun PlatterRoot(
             swipeToDismiss = socialCanSwipeDismiss,
             dimBehind = false,
             onProgressChanged = { socialRevealState.floatValue = it },
+            externalProgress = socialOverlayProgress,
             onDismissRequest = {
                 socialDrawerSettled = false
                 showListeningRoom = false
@@ -4366,18 +4376,7 @@ fun PlatterRoot(
             },
             modifier = Modifier.fillMaxSize().zIndex(27f),
         ) { _, triggerDismiss ->
-            Box(modifier = Modifier.fillMaxSize()) {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colorScheme.background)
-                        .drawBehind {
-                            if (bgBackdrop.isReady) {
-                                drawLayer(bgBackdrop.layer)
-                            }
-                        },
-                )
-                PlatterSocialHubHost(
+            PlatterSocialHubHost(
                     app = app,
                     friendsState = friendsState,
                     roomState = roomState,
@@ -4413,7 +4412,6 @@ fun PlatterRoot(
                     onHomeRouteChanged = { onHome -> socialCanSwipeDismiss = onHome },
                     onDismiss = triggerDismiss,
                 )
-            }
         }
 
         PlatterHolidayBlizzardGate(
