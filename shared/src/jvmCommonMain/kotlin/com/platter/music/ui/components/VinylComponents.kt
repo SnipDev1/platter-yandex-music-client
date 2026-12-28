@@ -180,10 +180,7 @@ fun rememberSharedLikedPulseAlphaState(enabled: Boolean = true): State<Float> {
         ),
         label = "likedPulseAlpha",
     )
-    // Quantize to ~2/255 alpha steps so 8-bit framebuffers stay visually identical while slashing 120Hz backdrop churn.
-    return remember(rawAlpha) {
-        derivedStateOf { (rawAlpha.value * 32f).roundToInt() / 32f }
-    }
+    return rawAlpha
 }
 
 internal fun smoothExp(current: Float, target: Float, ratePerSec: Float, dtSec: Float): Float {

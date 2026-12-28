@@ -94,6 +94,7 @@ import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -1287,9 +1288,10 @@ fun <T : Any> PlatterLayeredOverlayHost(
     }
 
     val swipeLeft = style == PlatterOverlayStyle.CARD_PUSH_LEFT || style == PlatterOverlayStyle.PAGER_SLIDE_LEFT
+    val alwaysObserveInitial = style == PlatterOverlayStyle.PAGER_SLIDE_LEFT
     val swipeModifier = if (swipeToDismiss && onDismissRequest != null) {
-        Modifier.pointerInput(dismissThresholdPx, edgeGrabPx, swipeLeft) {
-            val slop = viewConfiguration.touchSlop * 1.2f
+        Modifier.pointerInput(dismissThresholdPx, edgeGrabPx, swipeLeft, alwaysObserveInitial) {
+            val slop = viewConfiguration.touchSlop * 1.1f
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val fromEdge = if (swipeLeft) {
@@ -1297,11 +1299,12 @@ fun <T : Any> PlatterLayeredOverlayHost(
                 } else {
                     down.position.x <= edgeGrabPx
                 }
+                val watchInitial = fromEdge || alwaysObserveInitial
                 var dragging = false
                 val vel = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                 while (true) {
                     val event = awaitPointerEvent(
-                        if (fromEdge) PointerEventPass.Initial else PointerEventPass.Main,
+                        if (watchInitial) PointerEventPass.Initial else PointerEventPass.Main,
                     )
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     vel.addPosition(change.uptimeMillis, change.position)
@@ -1310,11 +1313,10 @@ fun <T : Any> PlatterLayeredOverlayHost(
                             isDraggingBack = false
                             val vx = vel.calculateVelocity().x
                             val p = progress.value
-                            val dismissVelocity = if (swipeLeft) vx < -520f else vx > 520f
-                            if (p < 0.72f || (dismissVelocity && p < 0.94f)) {
+                            if (shouldDismissHorizontalOverlay(p, vx, swipeLeft)) {
                                 latestOnDismiss?.invoke()
                             } else {
-                                scope.launch { progress.animateTo(1f, PlatterMotion.OpenSpring) }
+                                scope.launch { progress.animateTo(1f, openSpec) }
                             }
                         }
                         break
@@ -1322,9 +1324,9 @@ fun <T : Any> PlatterLayeredOverlayHost(
                     val dx = change.position.x - down.position.x
                     val dy = change.position.y - down.position.y
                     if (!dragging) {
-                        if (!fromEdge && change.isConsumed) break
+                        if (!watchInitial && change.isConsumed) break
                         if (abs(dy) > slop && abs(dy) > abs(dx)) break
-                        val triggered = if (swipeLeft) dx < -slop && -dx > abs(dy) * 1.25f else dx > slop && dx > abs(dy) * 1.25f
+                        val triggered = if (swipeLeft) dx < -slop && -dx > abs(dy) * 1.2f else dx > slop && dx > abs(dy) * 1.2f
                         if (triggered) {
                             dragging = true
                             isDraggingBack = true
@@ -1335,7 +1337,7 @@ fun <T : Any> PlatterLayeredOverlayHost(
                         val w = hostWidthPx.coerceAtLeast(1f)
                         val dragFrac = if (swipeLeft) -dx / w else dx / w
                         val next = (1f - dragFrac).coerceIn(0f, 1f)
-                        scope.launch { progress.snapTo(next) }
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { progress.snapTo(next) }
                     }
                 }
             }
@@ -1394,6 +1396,15 @@ fun <T : Any> PlatterLayeredOverlayHost(
             content(activeValue, triggerDismiss)
         }
     }
+}
+
+internal fun shouldDismissHorizontalOverlay(
+    progress: Float,
+    velocityX: Float,
+    swipeLeft: Boolean,
+): Boolean {
+    val dismissVelocity = if (swipeLeft) velocityX < -400f else velocityX > 400f
+    return progress < 0.80f || (dismissVelocity && progress < 0.985f)
 }
 
 /**

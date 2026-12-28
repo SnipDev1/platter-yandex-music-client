@@ -3098,9 +3098,9 @@ fun PlatterRoot(
                     )
                 } else {
                     val pullDensity = LocalDensity.current
-                    val friendsPullThresholdPx = remember(pullDensity) { with(pullDensity) { 56.dp.toPx() } }
-                    val friendsPullMaxPx = remember(pullDensity) { with(pullDensity) { 104.dp.toPx() } }
-                    val friendsPullMinFlingPx = remember(pullDensity) { with(pullDensity) { 18.dp.toPx() } }
+                    val friendsPullThresholdPx = remember(pullDensity) { with(pullDensity) { 28.dp.toPx() } }
+                    val friendsPullMaxPx = remember(pullDensity) { with(pullDensity) { 96.dp.toPx() } }
+                    val friendsPullMinFlingPx = remember(pullDensity) { with(pullDensity) { 10.dp.toPx() } }
                     var friendsPullPx by remember { mutableFloatStateOf(0f) }
                     var friendsPullTriggeredHaptic by remember { mutableStateOf(false) }
                     val friendsPullAnimPx by animateFloatAsState(
@@ -3151,10 +3151,14 @@ fun PlatterRoot(
                                     return Offset.Zero
                                 }
                                 if (available.x > 0f) {
-                                    friendsPullPx = (friendsPullPx + available.x * 0.55f).coerceAtMost(friendsPullMaxPx)
+                                    friendsPullPx = (friendsPullPx + available.x * 0.72f).coerceAtMost(friendsPullMaxPx)
                                     if (!friendsPullTriggeredHaptic && friendsPullPx >= friendsPullThresholdPx) {
                                         friendsPullTriggeredHaptic = true
                                         latestUiActions.triggerHaptic(PlatterHaptic.TICK)
+                                        friendsPullPx = 0f
+                                        socialHubInitialTab = 0
+                                        socialInitialRoute = SocialDrawerRoute.Home
+                                        showListeningRoom = true
                                     }
                                     return Offset(available.x, 0f)
                                 }
@@ -3165,7 +3169,7 @@ fun PlatterRoot(
                                 if (friendsPullPx > 0f) {
                                     val shouldOpen = latestPullEnabled && (
                                         friendsPullPx >= friendsPullThresholdPx ||
-                                            (friendsPullPx > friendsPullMinFlingPx && available.x > 650f)
+                                            (friendsPullPx > friendsPullMinFlingPx && available.x > 380f)
                                         )
                                     friendsPullPx = 0f
                                     friendsPullTriggeredHaptic = false
@@ -4371,8 +4375,7 @@ fun PlatterRoot(
                             if (bgBackdrop.isReady) {
                                 drawLayer(bgBackdrop.layer)
                             }
-                        }
-                        .background(Color.Black.copy(alpha = 0.24f)),
+                        },
                 )
                 PlatterSocialHubHost(
                     app = app,

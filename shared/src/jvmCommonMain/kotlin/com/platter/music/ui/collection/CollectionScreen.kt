@@ -20,7 +20,8 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -128,6 +129,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -1530,7 +1532,7 @@ internal fun SharedPullToOpenAlbumsSection(
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (pullPx.value > 0f) {
                     val shouldOpen = pullPx.value >= triggerPx ||
-                        (available.x > 420f && pullPx.value >= triggerPx * 0.35f)
+                        (available.x > 750f && pullPx.value >= triggerPx * 0.65f)
                     if (shouldOpen && !triggeredOpen) {
                         triggeredOpen = true
                         uiActions.triggerHaptic(PlatterHaptic.MEDIUM_CLICK)
@@ -1754,42 +1756,52 @@ internal fun AllAlbumsSheet(
     }
 
     val leftSwipeDismissModifier = Modifier.pointerInput(dismissThresholdPx) {
-        val velTracker = VelocityTracker()
-        detectHorizontalDragGestures(
-            onDragStart = {
-                velTracker.resetTracking()
-            },
-            onDragCancel = {
-                if (!isExiting) {
-                    scope.launch {
-                        dragOffsetX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow))
-                    }
-                }
-            },
-            onDragEnd = {
-                val vx = velTracker.calculateVelocity().x
-                val draggedLeftPx = -dragOffsetX.value
-                if (draggedLeftPx >= dismissThresholdPx || (vx <= -480f && draggedLeftPx > 16f)) {
-                    if (!isExiting) {
-                        isExiting = true
-                        scope.launch {
-                            dragOffsetX.animateTo(-sheetWidthPx.coerceAtLeast(320f), tween(170, easing = FastOutSlowInEasing))
-                            latestOnDismiss()
+        val slop = viewConfiguration.touchSlop * 1.25f
+        val edgeHandlePx = 40.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val onHandle = down.position.x >= sheetWidthPx - edgeHandlePx
+            var dragging = false
+            val velTracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+            while (true) {
+                val event = awaitPointerEvent(if (onHandle) PointerEventPass.Initial else PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                velTracker.addPosition(change.uptimeMillis, change.position)
+                if (!change.pressed) {
+                    if (dragging) {
+                        val vx = velTracker.calculateVelocity().x
+                        val draggedLeftPx = -dragOffsetX.value
+                        if (draggedLeftPx >= dismissThresholdPx || (vx <= -480f && draggedLeftPx > 16f)) {
+                            if (!isExiting) {
+                                isExiting = true
+                                scope.launch {
+                                    dragOffsetX.animateTo(-sheetWidthPx.coerceAtLeast(320f), tween(170, easing = FastOutSlowInEasing))
+                                    latestOnDismiss()
+                                }
+                            }
+                        } else if (!isExiting) {
+                            scope.launch {
+                                dragOffsetX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow))
+                            }
                         }
                     }
-                } else {
-                    scope.launch {
-                        dragOffsetX.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow))
-                    }
+                    break
                 }
-            },
-        ) { change, dragAmount ->
-            val next = (dragOffsetX.value + dragAmount).coerceAtMost(0f)
-            if (!isExiting && (dragAmount < 0f || dragOffsetX.value < 0f)) {
-                change.consume()
-                velTracker.addPosition(change.uptimeMillis, change.position)
-                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    dragOffsetX.snapTo(next)
+                val dx = change.position.x - down.position.x
+                val dy = change.position.y - down.position.y
+                if (!dragging) {
+                    if (!onHandle && change.isConsumed) break
+                    if (kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) >= kotlin.math.abs(dx) * 0.7f) break
+                    if (dx < -slop && -dx > kotlin.math.abs(dy) * 1.8f && !isExiting) {
+                        dragging = true
+                        change.consume()
+                    }
+                } else if (!isExiting) {
+                    change.consume()
+                    val next = dx.coerceAtMost(0f)
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        dragOffsetX.snapTo(next)
+                    }
                 }
             }
         }
@@ -2022,7 +2034,7 @@ internal fun AllAlbumsSheet(
                                 filteredAlbums.chunked(albumColumns)
                             }
                             CompositionLocalProvider(
-                                LocalPlatterAnimationsActive provides (animationsActive && !isListScrolling),
+                                LocalPlatterAnimationsActive provides animationsActive,
                             ) {
                                 LazyColumn(
                                     state = albumListState,

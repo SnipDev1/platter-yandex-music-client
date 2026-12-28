@@ -5,6 +5,7 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.CrateType
 import com.platter.music.domain.model.Track
 import com.platter.music.ui.collection.distinctAlbumsById
+import com.platter.music.ui.components.shouldDismissHorizontalOverlay
 import com.platter.music.ui.player.extractAlbumArtistDisplay
 import com.platter.music.ui.player.resolveCrateHeaderPrefix
 import com.platter.music.ui.player.shouldIgnorePlayerEdgeSwipe
@@ -167,5 +168,13 @@ class PlatterNavigationStateTest {
         assertEquals("v1.24.20" to "v1.24.21", AppUpdater.extractCompareRange(autoBody))
         val compareJson = """{"commits":[{"commit":{"message":"fix: first\ndetails"}},{"commit":{"message":"feat: second"}}]}"""
         assertEquals("• feat: second\n• fix: first", AppUpdater.formatCommitBulletsFromCompareJson(compareJson))
+    }
+
+    @Test
+    fun shouldDismissHorizontalOverlay_handlesFlickAndDragThresholdBothWays() {
+        assertTrue(shouldDismissHorizontalOverlay(progress = 0.78f, velocityX = 0f, swipeLeft = true))
+        assertTrue(shouldDismissHorizontalOverlay(progress = 0.96f, velocityX = -500f, swipeLeft = true))
+        assertFalse(shouldDismissHorizontalOverlay(progress = 0.92f, velocityX = -100f, swipeLeft = true))
+        assertTrue(shouldDismissHorizontalOverlay(progress = 0.96f, velocityX = 500f, swipeLeft = false))
     }
 }
