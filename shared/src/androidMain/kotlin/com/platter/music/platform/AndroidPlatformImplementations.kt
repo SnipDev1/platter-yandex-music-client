@@ -52,12 +52,9 @@ import coil3.size.pxOrElse
 import coil3.toBitmap
 import com.platter.music.domain.ListeningRecap
 import com.platter.music.domain.model.Track
-import com.platter.music.playback.CoverSwatchSample
-import com.platter.music.playback.boostCoverColorRgb
-import com.platter.music.playback.selectDominantCoverColors
+import com.platter.music.playback.extractCoverPaletteFromArgbPixels
 import com.platter.music.ui.components.recapEllipsize
 import com.platter.music.ui.theme.PlatterStrings
-import com.platter.music.ui.theme.computeCoverWhiteness
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -661,65 +658,12 @@ class AndroidCoverAccentExtractor(context: Context) : CoverAccentExtractor {
         val result = SingletonImageLoader.get(appContext).execute(req) as? SuccessResult
             ?: return CoverThemePalette(null, null, null)
         val bitmap = result.image.toBitmap()
-        val palette = Palette.from(bitmap)
-            .maximumColorCount(24)
-            .resizeBitmapArea(64 * 64)
-            .generate()
-        val swatches = palette.swatches.map { CoverSwatchSample(it.rgb, it.population) }
-        val (selectedPrimary, selectedSecondary) = selectDominantCoverColors(swatches)
-        val primary = selectedPrimary ?: palette.dominantSwatch?.rgb?.takeIf { it != 0 }?.let {
-            boostCoverColorRgb(
-                argb = it,
-                saturationBoost = 1.18f,
-                minSaturation = 0.35f,
-                lightnessMin = 0.32f,
-                lightnessMax = 0.62f,
-            )
-        }
-        val secondary = selectedSecondary ?: primary
-        val (isLight, whiteness) = estimateCoverBrightnessStats(bitmap)
-        return CoverThemePalette(primary, secondary, isLight, whiteness)
-    }
-
-    private fun estimateCoverBrightnessStats(bitmap: Bitmap): Pair<Boolean?, Float> {
         val w = bitmap.width
         val h = bitmap.height
-        if (w <= 0 || h <= 0) return null to 0f
+        if (w <= 0 || h <= 0) return CoverThemePalette(null, null, null)
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        val stepX = (w / 24).coerceAtLeast(1)
-        val stepY = (h / 24).coerceAtLeast(1)
-        var lumaSum = 0.0
-        var chromaSum = 0.0
-        var whiteCount = 0
-        var count = 0
-        var y = 0
-        while (y < h) {
-            val rowOffset = y * w
-            var x = 0
-            while (x < w) {
-                val px = pixels[rowOffset + x]
-                val a = (px ushr 24) and 0xFF
-                if (a >= 128) {
-                    val r = ((px ushr 16) and 0xFF) / 255.0
-                    val g = ((px ushr 8) and 0xFF) / 255.0
-                    val b = (px and 0xFF) / 255.0
-                    val luma = 0.299 * r + 0.587 * g + 0.114 * b
-                    val chroma = maxOf(r, g, b) - minOf(r, g, b)
-                    lumaSum += luma
-                    chromaSum += chroma
-                    if (luma >= 0.80 && chroma <= 0.18) whiteCount++
-                    count++
-                }
-                x += stepX
-            }
-            y += stepY
-        }
-        if (count <= 0) return null to 0f
-        val meanLuma = (lumaSum / count).toFloat()
-        val meanChroma = (chromaSum / count).toFloat()
-        val whiteFrac = whiteCount.toFloat() / count.toFloat()
-        return (meanLuma >= 0.56f) to computeCoverWhiteness(meanLuma, meanChroma, whiteFrac)
+        return extractCoverPaletteFromArgbPixels(pixels, w * h)
     }
 }
 

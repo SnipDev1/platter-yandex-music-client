@@ -63,6 +63,7 @@ import com.platter.music.ui.components.FriendPrivacySettingsContent
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
+import com.platter.music.ui.components.platterJellyOverscroll
 import com.platter.music.ui.theme.liquidGlass
 
 @Composable
@@ -121,6 +122,7 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .imePadding()
+            .platterJellyOverscroll()
             .verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.TopCenter,
     ) {

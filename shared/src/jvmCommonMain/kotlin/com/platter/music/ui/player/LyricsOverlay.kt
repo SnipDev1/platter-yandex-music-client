@@ -72,6 +72,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -286,8 +288,10 @@ fun LyricsOverlay(
                     val listContent: @Composable () -> Unit = {
                         LazyColumn(
                             state = listState,
+                            flingBehavior = rememberPlatterFlingBehavior(),
                             modifier = Modifier
                                 .fillMaxSize()
+                                .platterJellyOverscroll()
                                 .nestedScroll(manualScrollDetector)
                                 .then(fadeMaskModifier),
                             contentPadding = PaddingValues(horizontal = hPad, vertical = vPad),
@@ -320,6 +324,7 @@ fun LyricsOverlay(
                         modifier = Modifier
                             .fillMaxSize()
                             .then(fadeMaskModifier)
+                            .platterJellyOverscroll()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = hPad, vertical = vPad),
                         horizontalAlignment = if (circular) Alignment.CenterHorizontally else Alignment.Start,

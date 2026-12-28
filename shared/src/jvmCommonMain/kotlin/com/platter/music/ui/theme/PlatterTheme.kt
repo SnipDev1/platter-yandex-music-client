@@ -221,7 +221,7 @@ fun ensureReadableAccent(
     val delta = maxC - minC
     val l0 = (maxC + minC) * 0.5f
 
-    if (delta >= 0.05f) {
+    if (delta >= 0.08f) {
         val sat0 = if (l0 > 0.5f) delta / (2f - maxC - minC) else delta / (maxC + minC)
         if (computeContrastRatio(accent, background) >= minContrast && (sat0 >= 0.68f || sat0 < 0.08f)) {
             return accent

@@ -179,6 +179,9 @@ import com.platter.music.ui.components.TopArtistsSection
 import com.platter.music.ui.components.TopTracksSection
 import com.platter.music.ui.components.VinylTrackCover
 import com.platter.music.ui.components.medalMetallicBrush
+import androidx.compose.foundation.gestures.Orientation
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import com.platter.music.ui.components.rememberVerticalSheetSwipeState
 import com.platter.music.ui.components.toChatAttachment
 import com.platter.music.ui.components.trackTextInputFocus
@@ -432,7 +435,10 @@ fun CollectionScreen(
     val collectionListContent: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        flingBehavior = rememberPlatterFlingBehavior(),
+        modifier = Modifier
+            .fillMaxSize()
+            .platterJellyOverscroll(allowStartBounce = LocalPlatformUiActions.current.isDesktop, allowEndBounce = true),
         contentPadding = PaddingValues(
             start = 16.dp,
             top = statusTop + 10.dp,
@@ -677,8 +683,11 @@ fun CollectionScreen(
                     }
                     LazyRow(
                         state = friendsRowState,
+                        flingBehavior = rememberPlatterFlingBehavior(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.nestedScroll(friendsEdgeGuard),
+                        modifier = Modifier
+                            .nestedScroll(friendsEdgeGuard)
+                            .platterJellyOverscroll(Orientation.Horizontal),
                     ) {
                         items(sortedFriends, key = { "cf_${it.uid}" }, contentType = { "friendChip" }) { fr ->
                             Surface(
@@ -2070,7 +2079,10 @@ internal fun AllAlbumsSheet(
                             ) {
                                 LazyColumn(
                                     state = albumListState,
-                                    modifier = Modifier.fillMaxSize(),
+                                    flingBehavior = rememberPlatterFlingBehavior(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .platterJellyOverscroll(),
                                     contentPadding = PaddingValues(
                                         start = 14.dp,
                                         end = 22.dp,

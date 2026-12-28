@@ -2,6 +2,9 @@ package com.platter.music.ui.player
 
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -1314,7 +1317,10 @@ private fun TrackCardsList(
         val canAnimateItems = onMove != null || onRemove != null
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            flingBehavior = rememberPlatterFlingBehavior(),
+            modifier = Modifier
+                .fillMaxSize()
+                .platterJellyOverscroll(allowStartBounce = LocalPlatformUiActions.current.isDesktop, allowEndBounce = true),
             userScrollEnabled = draggedKey == null,
             contentPadding = PaddingValues(
                 top = 4.dp,

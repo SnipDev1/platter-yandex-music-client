@@ -1418,7 +1418,8 @@ private fun UnifiedFriendsChatsTab(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        flingBehavior = rememberPlatterFlingBehavior(),
+        modifier = Modifier.fillMaxSize().platterJellyOverscroll(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(bottom = 14.dp),
     ) {
@@ -3235,7 +3236,8 @@ private fun InPlaceGroupSettingsScreen(
         Spacer(Modifier.height(10.dp))
 
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            flingBehavior = rememberPlatterFlingBehavior(),
+            modifier = Modifier.fillMaxWidth().weight(1f).platterJellyOverscroll(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
@@ -3693,7 +3695,8 @@ private fun InPlaceCreateGroupScreen(
         Spacer(Modifier.height(8.dp))
 
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            flingBehavior = rememberPlatterFlingBehavior(),
+            modifier = Modifier.fillMaxWidth().weight(1f).platterJellyOverscroll(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 14.dp),
         ) {
@@ -3826,7 +3829,8 @@ private fun InPlaceAddFriendScreen(
         Spacer(Modifier.height(10.dp))
 
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            flingBehavior = rememberPlatterFlingBehavior(),
+            modifier = Modifier.fillMaxWidth().weight(1f).platterJellyOverscroll(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 14.dp),
         ) {
@@ -4057,7 +4061,8 @@ private fun InPlaceFriendProfileScreen(
         Spacer(Modifier.height(10.dp))
 
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            flingBehavior = rememberPlatterFlingBehavior(),
+            modifier = Modifier.fillMaxWidth().weight(1f).platterJellyOverscroll(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
@@ -5101,7 +5106,8 @@ private fun InPlaceNotificationsScreen(
         Spacer(Modifier.height(10.dp))
 
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            flingBehavior = rememberPlatterFlingBehavior(),
+            modifier = Modifier.fillMaxWidth().weight(1f).platterJellyOverscroll(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 14.dp),
         ) {

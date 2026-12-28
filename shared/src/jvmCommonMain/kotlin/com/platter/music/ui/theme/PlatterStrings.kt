@@ -385,6 +385,8 @@ interface PlatterStrings {
     val updateDownloadFailedMsg: String
     val downloadFailedMsg: String
     val shareTrackChooserTitle: String
+    val copyLinkAction: String
+    val copiedShortLabel: String
     val playbackErrorPrefix: String
     val waveFindFailedMsg: String
     val waveStartFailedMsg: String
@@ -3227,6 +3229,8 @@ object EnglishStrings : PlatterStrings {
     override val updateDownloadFailedMsg = "Update download failed"
     override val downloadFailedMsg = "Download failed"
     override val shareTrackChooserTitle = "Share track"
+    override val copyLinkAction = "Copy link"
+    override val copiedShortLabel = "Copied"
     override val playbackErrorPrefix = "Playback error"
     override val waveFindFailedMsg = "Could not find tracks for My Vibe"
     override val waveStartFailedMsg = "Failed to start My Vibe"
@@ -3567,6 +3571,8 @@ object RussianStrings : PlatterStrings {
     override val updateDownloadFailedMsg = "Ошибка загрузки обновления"
     override val downloadFailedMsg = "Ошибка загрузки"
     override val shareTrackChooserTitle = "Поделиться треком"
+    override val copyLinkAction = "Скопировать ссылку"
+    override val copiedShortLabel = "Скопировано"
     override val playbackErrorPrefix = "Ошибка воспроизведения"
     override val waveFindFailedMsg = "Не удалось подобрать треки для волны"
     override val waveStartFailedMsg = "Ошибка запуска Моей волны"
@@ -3907,6 +3913,8 @@ object UkrainianStrings : PlatterStrings {
     override val updateDownloadFailedMsg = "Помилка завантаження оновлення"
     override val downloadFailedMsg = "Помилка завантаження"
     override val shareTrackChooserTitle = "Поділитися треком"
+    override val copyLinkAction = "Скопіювати посилання"
+    override val copiedShortLabel = "Скопійовано"
     override val playbackErrorPrefix = "Помилка відтворення"
     override val waveFindFailedMsg = "Не вдалося підібрати треки для хвилі"
     override val waveStartFailedMsg = "Помилка запуску Моєї хвилі"

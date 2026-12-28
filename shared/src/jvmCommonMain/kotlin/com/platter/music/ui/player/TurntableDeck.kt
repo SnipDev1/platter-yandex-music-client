@@ -360,9 +360,8 @@ fun TurntableDeck(
     fun activeSwipePx(): Float =
         if (dragMode == DragMode.TRACK_SWIPE) manualDragPxState.floatValue else liveSwipeOffset.value
 
-    val freezeSwipeBlur: () -> Boolean = {
+    val freezeOutgoingBlur: () -> Boolean = {
         latestFreezeDiscEffects() ||
-            dragMode == DragMode.TRACK_SWIPE ||
             settleUsesPreviousCover ||
             liveSwipeOffset.value != 0f ||
             hasPendingSwap ||
@@ -1082,7 +1081,7 @@ fun TurntableDeck(
                                 val swapFraction = if (hasPendingSwap) 0f else swapProgress.value
                                 -dir * flyStepPx * swapFraction
                             },
-                            freezeBackdropProvider = freezeSwipeBlur,
+                            freezeBackdropProvider = freezeOutgoingBlur,
                             shaderSlot = 1,
                         )
                     }
@@ -1119,7 +1118,7 @@ fun TurntableDeck(
                             coverWhiteness = if (isSettlingPrev) (outSnap?.coverWhiteness ?: coverWhiteness) else nextCoverWhiteness,
                             shadowAlphaProvider = shadowAlphaProvider,
                             translationXProvider = { activeSettleStepPx + activeSwipePx() },
-                            freezeBackdropProvider = freezeSwipeBlur,
+                            freezeBackdropProvider = if (isSettlingPrev) freezeOutgoingBlur else latestFreezeDiscEffects,
                             shaderSlot = 1,
                         )
                     }
@@ -1156,7 +1155,7 @@ fun TurntableDeck(
                             coverWhiteness = if (isSettlingNext) (outSnap?.coverWhiteness ?: coverWhiteness) else prevQueueCoverWhiteness,
                             shadowAlphaProvider = shadowAlphaProvider,
                             translationXProvider = { -activeSettleStepPx + activeSwipePx() },
-                            freezeBackdropProvider = freezeSwipeBlur,
+                            freezeBackdropProvider = if (isSettlingNext) freezeOutgoingBlur else latestFreezeDiscEffects,
                             shaderSlot = 2,
                         )
                     }
@@ -1201,7 +1200,7 @@ fun TurntableDeck(
                             }
                             progOffset + activeSwipePx()
                         },
-                        freezeBackdropProvider = freezeSwipeBlur,
+                        freezeBackdropProvider = latestFreezeDiscEffects,
                         shaderSlot = 0,
                     )
                 }

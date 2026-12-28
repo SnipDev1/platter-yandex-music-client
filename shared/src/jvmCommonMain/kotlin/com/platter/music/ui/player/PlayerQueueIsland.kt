@@ -103,6 +103,9 @@ import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import com.platter.music.ui.MiniQueueTrackRow
 import com.platter.music.ui.components.trackTextInputFocus
 import com.platter.music.ui.theme.LocalModerateGlass
@@ -749,7 +752,10 @@ fun PlayerQueueIslandOverlay(
                             ) { previewEntries, draggedKey ->
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    flingBehavior = rememberPlatterFlingBehavior(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .platterJellyOverscroll(allowStartBounce = LocalPlatformUiActions.current.isDesktop, allowEndBounce = true),
                                     contentPadding = PaddingValues(vertical = 4.dp),
                                     userScrollEnabled = draggedKey == null,
                                 ) {
@@ -1158,7 +1164,10 @@ fun DesktopInlineQueueCard(
             ) { previewEntries, draggedKey ->
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    flingBehavior = rememberPlatterFlingBehavior(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .platterJellyOverscroll(allowStartBounce = LocalPlatformUiActions.current.isDesktop, allowEndBounce = true),
                     contentPadding = PaddingValues(vertical = 4.dp),
                     userScrollEnabled = draggedKey == null,
                 ) {

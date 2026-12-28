@@ -117,6 +117,9 @@ import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
+import com.platter.music.ui.components.PlatterMotion
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassSurface
 import kotlin.math.PI
@@ -169,6 +172,7 @@ fun ArtistScreen(
     onDragTracksToQueueCancel: (() -> Unit)? = null,
     bottomContentPadding: Dp = 0.dp,
     backEnabled: Boolean = true,
+    fallbackArtistId: Long = 0L,
 ) {
     PlatformBackHandler(enabled = backEnabled, onBack = onBack)
 
@@ -249,9 +253,11 @@ fun ArtistScreen(
             } else {
                 LazyColumn(
                     state = listState,
+                    flingBehavior = rememberPlatterFlingBehavior(),
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 900.dp),
+                        .widthIn(max = 900.dp)
+                        .platterJellyOverscroll(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         top = statusTop + 64.dp,
@@ -307,7 +313,7 @@ fun ArtistScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    val artistId = pageData?.artistId ?: 0L
+                    val artistId = pageData?.artistId ?: fallbackArtistId
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,

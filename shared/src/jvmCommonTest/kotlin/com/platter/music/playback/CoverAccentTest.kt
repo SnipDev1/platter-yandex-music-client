@@ -106,4 +106,58 @@ class CoverAccentTest {
         assertEquals(r, g)
         assertEquals(g, b)
     }
+
+    @Test
+    fun `off-white jpeg tint stays neutral gray`() {
+        val warmOffWhite = (0xFF shl 24) or (246 shl 16) or (240 shl 8) or 232
+        val coolOffWhite = (0xFF shl 24) or (235 shl 16) or (240 shl 8) or 248
+        val (primary, secondary) = selectDominantCoverColors(
+            listOf(
+                CoverSwatchSample(warmOffWhite, population = 700),
+                CoverSwatchSample(coolOffWhite, population = 300),
+            ),
+        )
+        assertTrue(primary != null && secondary != null)
+        val pr = (primary!! ushr 16) and 0xFF
+        val pg = (primary ushr 8) and 0xFF
+        val pb = primary and 0xFF
+        assertEquals(pr, pg)
+        assertEquals(pg, pb)
+    }
+
+    @Test
+    fun `predominantly white cover ignores tiny blue text`() {
+        val white = (0xFF shl 24) or (250 shl 16) or (250 shl 8) or 250
+        val smallBlue = (0xFF shl 24) or (30 shl 16) or (90 shl 8) or 220
+        val (primary, _) = selectDominantCoverColors(
+            listOf(
+                CoverSwatchSample(white, population = 880),
+                CoverSwatchSample(smallBlue, population = 60),
+                CoverSwatchSample((0xFF shl 24) or (40 shl 16) or (40 shl 8) or 40, population = 60),
+            ),
+        )
+        assertTrue(primary != null)
+        val pr = (primary!! ushr 16) and 0xFF
+        val pg = (primary ushr 8) and 0xFF
+        val pb = primary and 0xFF
+        assertEquals(pr, pg)
+        assertEquals(pg, pb)
+    }
+
+    @Test
+    fun `white cover with large crimson graphic keeps crimson accent`() {
+        val white = (0xFF shl 24) or (250 shl 16) or (250 shl 8) or 250
+        val crimson = (0xFF shl 24) or (200 shl 16) or (24 shl 8) or 44
+        val (primary, _) = selectDominantCoverColors(
+            listOf(
+                CoverSwatchSample(white, population = 750),
+                CoverSwatchSample(crimson, population = 250),
+            ),
+        )
+        assertTrue(primary != null)
+        val pr = (primary!! ushr 16) and 0xFF
+        val pg = (primary ushr 8) and 0xFF
+        val pb = primary and 0xFF
+        assertTrue("Expected crimson red ($pr) > green ($pg) and blue ($pb)", pr > pg && pr > pb)
+    }
 }

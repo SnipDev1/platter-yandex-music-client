@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
@@ -69,6 +70,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -86,6 +88,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +112,7 @@ import com.platter.music.ui.theme.LocalLiquidGlassDecorator
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.liquidGlass
+import kotlinx.coroutines.delay
 
 /**
  * Rounded-square frosted flip-side track menu morphed directly from the vinyl disc bounds
@@ -160,11 +165,20 @@ fun DiscBackTrackMenu(
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
+    val openArtistPickerMenu = LocalOpenArtistPickerMenu.current
     val isLocalTrack = track.id.startsWith("local_")
     val isUploadedTrack = track.id.startsWith("up_")
     var showSleepOptions by remember { mutableStateOf(false) }
     var showArtistPicker by remember(track.id) { mutableStateOf(false) }
+    var linkCopied by remember(track.id) { mutableStateOf(false) }
+    val artistRowBoundsRef = remember { arrayOfNulls<Rect>(1) }
     val scrollState = rememberScrollState()
+    LaunchedEffect(linkCopied) {
+        if (linkCopied) {
+            delay(1600L)
+            linkCopied = false
+        }
+    }
     val menuInteractive by remember(flipProgressProvider) {
         derivedStateOf { flipProgressProvider() > 0.5f }
     }
@@ -324,6 +338,7 @@ fun DiscBackTrackMenu(
                     },
                 )
                 .nestedScroll(menuNestedScroll)
+                .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true)
                 .verticalScroll(scrollState)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -378,7 +393,7 @@ fun DiscBackTrackMenu(
                 }
             }
 
-            // Equal-weight Quick Actions Bar
+            // Labeled 4-tile Quick Actions Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -386,11 +401,12 @@ fun DiscBackTrackMenu(
             ) {
                 DiscQuickActionTile(
                     icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    label = if (isLiked) strings.likedAction else strings.likeAction,
                     tint = if (isLiked) LikedPink else colorScheme.onSurface,
                     active = isLiked,
                     fill = tileFill,
                     border = tileBorder,
-                    height = if (compact) 40.dp else 44.dp,
+                    height = if (compact) 48.dp else 52.dp,
                     onClick = onToggleLike,
                     modifier = Modifier.weight(1f),
                 )
@@ -401,24 +417,38 @@ fun DiscBackTrackMenu(
                     border = if (isDisliked) BorderStroke(0.8.dp, colorScheme.error.copy(alpha = 0.55f)) else tileBorder,
                     modifier = Modifier
                         .weight(1f)
-                        .height(if (compact) 40.dp else 44.dp),
+                        .height(if (compact) 48.dp else 52.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    ) {
                         CrossedHeartIcon(
                             isDisliked = isDisliked,
                             tint = if (isDisliked) colorScheme.error else colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = if (isDisliked) strings.dislikedAction else strings.dislikeAction,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isDisliked) colorScheme.error else colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
                 if (!isLocalTrack) {
                     DiscQuickActionTile(
                         icon = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
+                        label = if (isOffline) strings.downloadedAction else strings.downloadAction,
                         tint = if (isOffline) colorScheme.primary else colorScheme.onSurface,
                         active = isOffline,
                         fill = tileFill,
                         border = tileBorder,
-                        height = if (compact) 40.dp else 44.dp,
+                        height = if (compact) 48.dp else 52.dp,
                         onClick = onDownload,
                         modifier = Modifier.weight(1f),
                     )
@@ -426,25 +456,13 @@ fun DiscBackTrackMenu(
                 if (onOpenShareSheet != null) {
                     DiscQuickActionTile(
                         icon = Icons.Rounded.Share,
+                        label = strings.shareAction,
                         tint = colorScheme.onSurface,
                         active = false,
                         fill = tileFill,
                         border = tileBorder,
-                        height = if (compact) 40.dp else 44.dp,
+                        height = if (compact) 48.dp else 52.dp,
                         onClick = onOpenShareSheet,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (onOpenComments != null && !isLocalTrack) {
-                    DiscQuickActionTile(
-                        icon = Icons.Rounded.ChatBubbleOutline,
-                        tint = if (commentsCount > 0) colorScheme.primary else colorScheme.onSurface,
-                        active = commentsCount > 0,
-                        badgeCount = commentsCount,
-                        fill = tileFill,
-                        border = tileBorder,
-                        height = if (compact) 40.dp else 44.dp,
-                        onClick = onOpenComments,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -563,7 +581,7 @@ fun DiscBackTrackMenu(
                     }
                 }
 
-                // Grouped navigation card
+                // Grouped navigation & tools card
                 Surface(
                     shape = cardShape,
                     color = cardFill,
@@ -576,14 +594,33 @@ fun DiscBackTrackMenu(
                             DiscMenuGroupedRow(
                                 icon = Icons.Rounded.Person,
                                 label = if (track.artistRefs.size == 1) track.artistRefs.first().name else strings.artistsCaps,
+                                badge = if (track.artistRefs.size > 1) track.artistRefs.size.toString() else null,
                                 compact = compact,
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    artistRowBoundsRef[0] = coords.boundsInRoot()
+                                },
                                 onClick = {
                                     if (track.artistRefs.size == 1) {
                                         val ref = track.artistRefs.first()
                                         onDismiss()
                                         onOpenArtist(ref.id, ref.name)
                                     } else {
-                                        showArtistPicker = true
+                                        val anchor = artistRowBoundsRef[0]
+                                        if (openArtistPickerMenu != null && anchor != null) {
+                                            openArtistPickerMenu(
+                                                ArtistPickerMenuRequest(
+                                                    artists = track.artistRefs,
+                                                    anchorBounds = anchor,
+                                                    popupAbove = false,
+                                                    onSelectArtist = { ref ->
+                                                        onDismiss()
+                                                        onOpenArtist(ref.id, ref.name)
+                                                    },
+                                                ),
+                                            )
+                                        } else {
+                                            showArtistPicker = true
+                                        }
                                     }
                                 },
                             )
@@ -598,6 +635,21 @@ fun DiscBackTrackMenu(
                                 onClick = {
                                     onDismiss()
                                     onOpenAlbum()
+                                },
+                            )
+                            hasPrevRow = true
+                        }
+                        if (onOpenComments != null && !isLocalTrack) {
+                            if (hasPrevRow) HorizontalDivider(color = hairlineColor)
+                            DiscMenuGroupedRow(
+                                icon = Icons.Rounded.ChatBubbleOutline,
+                                label = strings.trackCommentsTitle,
+                                badge = if (commentsCount > 0) (if (commentsCount > 99) "99+" else commentsCount.toString()) else null,
+                                accent = commentsCount > 0,
+                                compact = compact,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenComments()
                                 },
                             )
                             hasPrevRow = true
@@ -626,58 +678,71 @@ fun DiscBackTrackMenu(
                                     onOpenRzt()
                                 },
                             )
+                            HorizontalDivider(color = hairlineColor)
+                            DiscMenuGroupedRow(
+                                icon = if (linkCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                label = if (linkCopied) strings.copiedShortLabel else strings.copyLinkAction,
+                                accent = linkCopied,
+                                compact = compact,
+                                onClick = {
+                                    uiActions.copyToClipboard(strings.copyLinkAction, buildTrackShareText(track))
+                                    linkCopied = true
+                                },
+                            )
                         }
                     }
                 }
 
-                // Lyrics strip
+                // Readable 2-col / 2-row Lyrics block
                 if (onToggleLyrics != null || onOpenFullLyrics != null || onOpenCustomLyrics != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (onToggleLyrics != null) {
-                            DiscMenuGridTile(
-                                icon = Icons.Rounded.Lyrics,
-                                label = strings.lyricsDesc,
-                                fill = tileFill,
-                                border = tileBorder,
-                                compact = true,
-                                onClick = {
-                                    onDismiss()
-                                    onToggleLyrics()
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
+                    if (onToggleLyrics != null || onOpenFullLyrics != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            if (onToggleLyrics != null) {
+                                DiscMenuGridTile(
+                                    icon = Icons.Rounded.Lyrics,
+                                    label = strings.lyricsDesc,
+                                    fill = tileFill,
+                                    border = tileBorder,
+                                    compact = compact,
+                                    onClick = {
+                                        onDismiss()
+                                        onToggleLyrics()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (onOpenFullLyrics != null) {
+                                DiscMenuGridTile(
+                                    icon = Icons.Rounded.ContentCopy,
+                                    label = strings.copyLyricsAction,
+                                    fill = tileFill,
+                                    border = tileBorder,
+                                    compact = compact,
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenFullLyrics()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
-                        if (onOpenFullLyrics != null) {
-                            DiscMenuGridTile(
-                                icon = Icons.Rounded.ContentCopy,
-                                label = strings.copyLyricsAction,
-                                fill = tileFill,
-                                border = tileBorder,
-                                compact = true,
-                                onClick = {
-                                    onDismiss()
-                                    onOpenFullLyrics()
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (onOpenCustomLyrics != null) {
-                            DiscMenuGridTile(
-                                icon = Icons.Rounded.Edit,
-                                label = if (isLocalTrack) strings.editLyricsAction() else strings.customLyricsTitle(),
-                                fill = tileFill,
-                                border = tileBorder,
-                                compact = true,
-                                onClick = {
-                                    onDismiss()
-                                    onOpenCustomLyrics()
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                    }
+                    if (onOpenCustomLyrics != null) {
+                        DiscMenuGridTile(
+                            icon = Icons.Rounded.Edit,
+                            label = if (isLocalTrack) strings.editLyricsAction() else strings.customLyricsTitle(),
+                            fill = tileFill,
+                            border = tileBorder,
+                            compact = compact,
+                            onClick = {
+                                onDismiss()
+                                onOpenCustomLyrics()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
 
@@ -786,12 +851,12 @@ fun DiscBackTrackMenu(
 @Composable
 private fun DiscQuickActionTile(
     icon: ImageVector,
+    label: String,
     tint: Color,
     active: Boolean,
     fill: Color,
     border: BorderStroke,
     height: Dp,
-    badgeCount: Int = 0,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -805,30 +870,26 @@ private fun DiscQuickActionTile(
         border = resolvedBorder,
         modifier = modifier.height(height),
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(17.dp),
             )
-            if (badgeCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 4.dp, end = 4.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 4.dp, vertical = 0.5.dp),
-                ) {
-                    Text(
-                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                }
-            }
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -886,11 +947,12 @@ private fun DiscMenuGroupedRow(
     compact: Boolean,
     badge: String? = null,
     accent: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(if (compact) 36.dp else 40.dp)
             .clickable(onClick = onClick)

@@ -142,6 +142,8 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import com.platter.music.ui.components.ArtistPickerMenuRequest
+import com.platter.music.ui.components.LocalOpenArtistPickerMenu
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -156,7 +158,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.ui.zIndex
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.platter.music.domain.ListeningStatsSnapshot
@@ -712,11 +717,23 @@ fun PlayerScreen(
         )
     }
 
-    val openTrackArtist: (List<ArtistRef>) -> Unit = { refs ->
+    val openArtistPickerMenu = LocalOpenArtistPickerMenu.current
+    val openTrackArtist: (List<ArtistRef>, Rect?) -> Unit = { refs, anchorBounds ->
         if (refs.size == 1) {
             onOpenArtist(refs[0].id, refs[0].name)
         } else if (refs.size > 1) {
-            showArtistPickerFor = refs
+            if (openArtistPickerMenu != null && anchorBounds != null) {
+                openArtistPickerMenu(
+                    ArtistPickerMenuRequest(
+                        artists = refs,
+                        anchorBounds = anchorBounds,
+                        popupAbove = false,
+                        onSelectArtist = { ref -> onOpenArtist(ref.id, ref.name) },
+                    ),
+                )
+            } else {
+                showArtistPickerFor = refs
+            }
         }
     }
 
@@ -1072,7 +1089,7 @@ fun PlayerScreen(
                                     durationMs = playerState.durationMs,
                                     seekPreviewMs = seekPreviewMs,
                                     showRoomLockBadge = isGuestLocked,
-                                    compact = compactLandscape || hasLyricsToShow,
+                                    compact = compactLandscape,
                                     onOpenAlbum = { track?.let(onOpenAlbum) },
                                     onOpenArtists = openTrackArtist,
                                 )
@@ -1797,14 +1814,14 @@ private fun PlayerDeckStage(
                         nextMedalStyle = nextMedalStyle,
                         nextEngravingArtist = nextTrack?.artists.orEmpty(),
                         nextEngravingTitle = nextTrack?.title.orEmpty(),
-                        nextEngravingPlayCount = nextTrack?.playCount ?: 0,
+                        nextEngravingPlayCount = nextTrack?.let { listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, 0) } ?: 0,
                         prevQueueAccentColor = prevPrimaryColor,
                         prevQueueSecondaryAccentColor = prevSecondaryColor,
                         prevQueueCoverWhiteness = playerState.prevCoverWhiteness,
                         prevQueueMedalStyle = prevMedalStyle,
                         prevQueueEngravingArtist = prevTrack?.artists.orEmpty(),
                         prevQueueEngravingTitle = prevTrack?.title.orEmpty(),
-                        prevQueueEngravingPlayCount = prevTrack?.playCount ?: 0,
+                        prevQueueEngravingPlayCount = prevTrack?.let { listeningStats.countFor(it.id, PlayStatsPeriod.ALL_TIME, 0) } ?: 0,
                         isPlaying = playerState.isVisuallyPlaying,
                         isTonearmOnRecord = playerState.isVisuallyTonearmOnRecord,
                         medalStyle = currentMedalStyle,
@@ -2177,13 +2194,14 @@ private fun PlayerTrackMetaAboveSeekbar(
     showRoomLockBadge: Boolean,
     compact: Boolean,
     onOpenAlbum: () -> Unit,
-    onOpenArtists: (List<ArtistRef>) -> Unit,
+    onOpenArtists: (List<ArtistRef>, Rect?) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
     val liveAccentProvider = LocalPlatterLiveAccentProvider.current
     val refs = track?.artistRefs.orEmpty()
     val avatarSize = if (compact) 15.dp else 17.dp
+    val artistRowBoundsRef = remember { arrayOfNulls<Rect>(1) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -2218,8 +2236,9 @@ private fun PlayerTrackMetaAboveSeekbar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
+                .onGloballyPositioned { coords -> artistRowBoundsRef[0] = coords.boundsInRoot() }
                 .clip(RoundedCornerShape(14.dp))
-                .clickable(enabled = refs.isNotEmpty()) { onOpenArtists(refs) }
+                .clickable(enabled = refs.isNotEmpty()) { onOpenArtists(refs, artistRowBoundsRef[0]) }
                 .padding(horizontal = 6.dp, vertical = 1.dp),
         ) {
             Box(
@@ -3663,7 +3682,10 @@ private fun TopQueueBar(
             ) {
                 LazyRow(
                     state = rowState,
-                    modifier = Modifier.fillMaxWidth(),
+                    flingBehavior = rememberPlatterFlingBehavior(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .platterJellyOverscroll(Orientation.Horizontal),
                     horizontalArrangement = Arrangement.spacedBy(stripSpacingDp),
                     contentPadding = PaddingValues(horizontal = stripPadDp, vertical = stripVerticalPadDp),
                     userScrollEnabled = draggedKey == null,
@@ -3695,7 +3717,7 @@ private fun TopQueueBar(
                                     },
                                 ),
                         ) {
-                        val trackPlays = listeningStats.countFor(nextTrack.id, playStatsPeriod, 0)
+                        val trackPlays = listeningStats.countFor(nextTrack.id, PlayStatsPeriod.ALL_TIME, 0)
                         if (onSleeveAnchorRemoved != null) {
                             DisposableEffect(idx) {
                                 onDispose { onSleeveAnchorRemoved(idx) }
@@ -3745,7 +3767,7 @@ private fun TopQueueBar(
                             compact = compact,
                             isPersonalTop = personalTopTrackIds.contains(overlayTrack.id),
                             playStatsPeriod = playStatsPeriod,
-                            allTimePlays = listeningStats.countFor(overlayTrack.id, playStatsPeriod, 0),
+                            allTimePlays = listeningStats.countFor(overlayTrack.id, PlayStatsPeriod.ALL_TIME, 0),
                             audioEnergyProvider = audioEnergyProvider,
                             isCurrentPlaying = activeOverlay.first == currentIndex,
                             isDragging = true,

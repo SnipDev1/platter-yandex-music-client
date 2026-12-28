@@ -1,12 +1,23 @@
 package com.platter.music.playback
 
 import com.platter.music.domain.model.Track
+import com.platter.music.platform.CoverThemePalette
+import com.platter.music.ui.theme.computeCoverWhiteness
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 internal data class CoverSwatchSample(
     val rgb: Int,
     val population: Int,
 )
+
+private fun rgbChroma(argb: Int): Float {
+    val r = ((argb ushr 16) and 0xFF) / 255f
+    val g = ((argb ushr 8) and 0xFF) / 255f
+    val b = (argb and 0xFF) / 255f
+    return maxOf(r, g, b) - minOf(r, g, b)
+}
 
 private fun rgbToHsl(argb: Int): Triple<Float, Float, Float> {
     val r = ((argb ushr 16) and 0xFF) / 255f
@@ -51,8 +62,67 @@ private fun weightedAverageRgb(items: List<Pair<CoverSwatchSample, Triple<Float,
 }
 
 /**
+ * Extracts dominant palette colors and whiteness stats from ARGB pixels using a 5-bit RGB histogram
+ * so Android and Desktop treat near-white covers identically (unlike AndroidX Palette which drops whites).
+ */
+internal fun extractCoverPaletteFromArgbPixels(
+    pixels: IntArray,
+    pixelCount: Int,
+): CoverThemePalette {
+    if (pixelCount <= 0 || pixels.size < pixelCount) return CoverThemePalette(null, null, null)
+
+    class Bucket(var count: Int = 0, var rSum: Long = 0, var gSum: Long = 0, var bSum: Long = 0)
+
+    val buckets = HashMap<Int, Bucket>()
+    val step = max(1, pixelCount / 4096)
+    var i = 0
+    var lumaSum = 0.0
+    var chromaSum = 0.0
+    var whiteCount = 0
+    var opaqueCount = 0
+    while (i < pixelCount) {
+        val px = pixels[i]
+        val a = (px ushr 24) and 0xFF
+        if (a >= 128) {
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+            val luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+            val chroma = (max(r, max(g, b)) - min(r, min(g, b))) / 255.0
+            lumaSum += luma
+            chromaSum += chroma
+            if (luma >= 0.80 && chroma <= 0.18) whiteCount++
+            opaqueCount++
+            val key = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
+            val bucket = buckets.getOrPut(key) { Bucket() }
+            bucket.count++
+            bucket.rSum += r
+            bucket.gSum += g
+            bucket.bSum += b
+        }
+        i += step
+    }
+    if (buckets.isEmpty()) return CoverThemePalette(null, null, null)
+
+    val swatches = buckets.values.map { b ->
+        val r = (b.rSum / b.count).toInt().coerceIn(0, 255)
+        val g = (b.gSum / b.count).toInt().coerceIn(0, 255)
+        val bl = (b.bSum / b.count).toInt().coerceIn(0, 255)
+        val rgb = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        CoverSwatchSample(rgb = rgb, population = b.count)
+    }
+    val (primary, secondary) = selectDominantCoverColors(swatches)
+    val meanLuma = if (opaqueCount > 0) (lumaSum / opaqueCount).toFloat() else 0f
+    val meanChroma = if (opaqueCount > 0) (chromaSum / opaqueCount).toFloat() else 0f
+    val whiteFrac = if (opaqueCount > 0) whiteCount.toFloat() / opaqueCount.toFloat() else 0f
+    val isLight = if (opaqueCount > 0) meanLuma >= 0.56f else null
+    val whiteness = if (opaqueCount > 0) computeCoverWhiteness(meanLuma, meanChroma, whiteFrac) else 0f
+    return CoverThemePalette(primary, secondary, isLight, whiteness)
+}
+
+/**
  * Selects dominant primary & secondary cover colors by clustering hue buckets by pixel population
- * so a large dominant color region beats tiny high-saturation highlights.
+ * while filtering out low-chroma off-white JPEG noise so white covers stay neutral.
  */
 internal fun selectDominantCoverColors(swatches: List<CoverSwatchSample>): Pair<Int?, Int?> {
     val valid = swatches.filter { it.population > 0 }
@@ -60,17 +130,31 @@ internal fun selectDominantCoverColors(swatches: List<CoverSwatchSample>): Pair<
     val totalPop = valid.sumOf { it.population.toLong() }.coerceAtLeast(1L)
 
     val analyzed = valid.map { it to rgbToHsl(it.rgb) }
-    val chromatic = analyzed.filter { (_, hsl) -> hsl.second >= 0.14f && hsl.third in 0.08f..0.92f }
+    var whiteOrNearWhitePop = 0L
+    val chromatic = mutableListOf<Pair<CoverSwatchSample, Triple<Float, Float, Float>>>()
+    for (entry in analyzed) {
+        val (swatch, hsl) = entry
+        val ch = rgbChroma(swatch.rgb)
+        if (hsl.third >= 0.78f && ch <= 0.14f) {
+            whiteOrNearWhitePop += swatch.population.toLong()
+        }
+        if (ch >= 0.10f && hsl.second >= 0.18f && hsl.third in 0.07f..0.90f) {
+            chromatic.add(entry)
+        }
+    }
 
     val hueBinCount = 15 // 24 deg per bucket
     val binPop = LongArray(hueBinCount)
     val binSatPop = DoubleArray(hueBinCount)
+    val binChromaPop = DoubleArray(hueBinCount)
     val binItems = Array(hueBinCount) { mutableListOf<Pair<CoverSwatchSample, Triple<Float, Float, Float>>>() }
     for (entry in chromatic) {
         val (swatch, hsl) = entry
         val bin = ((hsl.first / 24f).toInt()).coerceIn(0, hueBinCount - 1)
+        val ch = rgbChroma(swatch.rgb).toDouble()
         binPop[bin] += swatch.population.toLong()
         binSatPop[bin] += hsl.second.toDouble() * swatch.population.toDouble()
+        binChromaPop[bin] += ch * swatch.population.toDouble()
         binItems[bin].add(entry)
     }
 
@@ -78,6 +162,7 @@ internal fun selectDominantCoverColors(swatches: List<CoverSwatchSample>): Pair<
         val bins: Set<Int>,
         val items: List<Pair<CoverSwatchSample, Triple<Float, Float, Float>>>,
         val pop: Long,
+        val avgChroma: Float,
         val centerHueDeg: Float,
         val score: Double,
     )
@@ -95,12 +180,15 @@ internal fun selectDominantCoverColors(swatches: List<CoverSwatchSample>): Pair<
         val pop = bins.sumOf { binPop[it] }
         if (pop <= 0L || items.isEmpty()) return null
         val satSum = bins.sumOf { binSatPop[it] }
+        val chromaSum = bins.sumOf { binChromaPop[it] }
         val avgSat = (satSum / pop.toDouble()).toFloat().coerceIn(0f, 1f)
+        val avgChroma = (chromaSum / pop.toDouble()).toFloat().coerceIn(0f, 1f)
         val score = pop.toDouble() * (0.85 + 0.30 * avgSat.coerceAtMost(0.75f).toDouble())
         return HueCluster(
             bins = bins,
             items = items,
             pop = pop,
+            avgChroma = avgChroma,
             centerHueDeg = (peakBin * 24f + 12f) % 360f,
             score = score,
         )
@@ -114,9 +202,11 @@ internal fun selectDominantCoverColors(swatches: List<CoverSwatchSample>): Pair<
         }
     }
 
-    val minChromaticPop = (totalPop * 0.06).toLong().coerceAtLeast(1L)
+    val isPredominantlyWhite = whiteOrNearWhitePop * 100L >= totalPop * 65L
+    val minChromaticPop = (totalPop * (if (isPredominantlyWhite) 0.14 else 0.07)).toLong().coerceAtLeast(1L)
+    val minClusterChroma = if (isPredominantlyWhite) 0.16f else 0.10f
     val dominantOverall = analyzed.maxByOrNull { it.first.population }
-    val chromaticPrimary = primaryCluster?.takeIf { it.pop >= minChromaticPop }
+    val chromaticPrimary = primaryCluster?.takeIf { it.pop >= minChromaticPop && it.avgChroma >= minClusterChroma }
 
     val rawPrimary = if (chromaticPrimary != null) {
         weightedAverageRgb(chromaticPrimary.items)
@@ -182,7 +272,7 @@ internal fun matchesTrackCoverUrl(track: Track?, coverUrl: String?): Boolean =
 
 /**
  * Pure RGB->HSL->RGB saturation/lightness booster for album cover backdrops.
- * Keeps achromatic (near-grayscale) covers neutral instead of inventing random hues.
+ * Keeps achromatic (near-grayscale & faint off-white tint) covers neutral instead of inventing random hues.
  */
 internal fun boostCoverColorRgb(
     argb: Int,
@@ -200,25 +290,21 @@ internal fun boostCoverColorRgb(
     val min = minOf(r, g, b)
     val delta = max - min
     val l = (max + min) * 0.5f
+    val sat = if (delta < 0.001f) 0f else if (l > 0.5f) delta / (2f - max - min) else delta / (max + min)
 
-    if (delta < 0.001f) {
+    if (delta < 0.08f || sat < 0.08f) {
         val clampedL = l.coerceIn(lightnessMin, lightnessMax)
         val gray = (clampedL * 255f).toInt().coerceIn(0, 255)
         return (alpha shl 24) or (gray shl 16) or (gray shl 8) or gray
     }
 
-    val sat = if (l > 0.5f) delta / (2f - max - min) else delta / (max + min)
     val hue = when (max) {
         r -> ((g - b) / delta + (if (g < b) 6f else 0f)) / 6f
         g -> ((b - r) / delta + 2f) / 6f
         else -> ((r - g) / delta + 4f) / 6f
     }
 
-    val newSat = if (sat < 0.06f) {
-        sat
-    } else {
-        maxOf(sat * saturationBoost, minSaturation).coerceIn(0f, 1f)
-    }
+    val newSat = maxOf(sat * saturationBoost, minSaturation).coerceIn(0f, 1f)
     val newL = l.coerceIn(lightnessMin, lightnessMax)
 
     fun hueToRgb(p: Float, q: Float, tRaw: Float): Float {

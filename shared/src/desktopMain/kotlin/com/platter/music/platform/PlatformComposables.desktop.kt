@@ -1011,7 +1011,7 @@ actual fun PlatformVinylDiscSurface(
             val nowNs = System.nanoTime()
             val neverRecorded = cacheInt[0] == -1
             val frozen = freezeBackdropProvider?.invoke() == true
-            val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 32_000_000L
+            val intervalElapsed = lastRecordNanos[0] == 0L || (nowNs - lastRecordNanos[0]) >= 24_000_000L
             if (neverRecorded || (!frozen && (geomChanged || (cacheInt[0] != version && intervalElapsed)))) {
                 val bw = (w * discBlurScale).roundToInt().coerceAtLeast(2)
                 val bh = (h * discBlurScale).roundToInt().coerceAtLeast(2)
@@ -2407,4 +2407,9 @@ actual fun PlatformMoodBackdropCanvas(
             drawLayer(moodLayer)
         }
     }
+}
+
+@Composable
+actual fun PlatformDisableSystemOverscroll(content: @Composable () -> Unit) {
+    content()
 }

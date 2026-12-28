@@ -103,6 +103,9 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -624,7 +627,10 @@ internal fun CollectionMiniPlayerBar(
                         ) { previewEntries, draggedKey ->
                             LazyColumn(
                                 state = queueListState,
-                                modifier = Modifier.fillMaxWidth(),
+                                flingBehavior = rememberPlatterFlingBehavior(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .platterJellyOverscroll(allowStartBounce = LocalPlatformUiActions.current.isDesktop, allowEndBounce = true),
                                 contentPadding = PaddingValues(vertical = 4.dp),
                                 userScrollEnabled = draggedKey == null,
                             ) {

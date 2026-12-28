@@ -83,6 +83,8 @@ import com.platter.music.domain.model.Track
 import com.platter.music.domain.model.formatYandexCoverUrl
 import com.platter.music.playback.FriendLoadedProfile
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.components.platterJellyOverscroll
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.glassSheetScrimColor
@@ -319,6 +321,7 @@ fun FriendProfileSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .platterJellyOverscroll(allowStartBounce = LocalPlatformUiActions.current.isDesktop, allowEndBounce = true)
                             .verticalScroll(scrollState)
                             .padding(horizontal = 18.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),

@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lyrics
@@ -107,6 +108,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -122,6 +124,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -662,13 +665,24 @@ fun TrackMenuSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true)
                                 .verticalScroll(scrollState)
                                 .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
+                    val openArtistPickerMenu = LocalOpenArtistPickerMenu.current
+                    val artistRowBoundsRef = remember { arrayOfNulls<Rect>(1) }
+                    val isUploadedTrack = track.id.startsWith("up_")
+                    var linkCopied by remember(track.id) { mutableStateOf(false) }
+                    LaunchedEffect(linkCopied) {
+                        if (linkCopied) {
+                            delay(1600L)
+                            linkCopied = false
+                        }
+                    }
 
-                    // 1. Unified Glass Track + Artist Card
+                    // 1. Compact Glass Track Header Card with inline Like / Dislike
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp),
@@ -677,73 +691,121 @@ fun TrackMenuSheet(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !track.albumId.isNullOrBlank() && !isLocalTrack) {
-                                        onDismiss()
-                                        onOpenAlbum()
-                                    }
-                                    .padding(2.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(54.dp)
+                                        .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(colorScheme.surfaceVariant),
-                                    contentAlignment = Alignment.Center,
+                                        .clickable(enabled = !track.albumId.isNullOrBlank() && !isLocalTrack) {
+                                            onDismiss()
+                                            onOpenAlbum()
+                                        }
+                                        .padding(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    val coverUrl = track.coverUrl(300)
-                                    if (coverUrl != null) {
-                                        AsyncImage(
-                                            model = coverUrl,
-                                            contentDescription = strings.coverDesc,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Rounded.Album,
-                                            contentDescription = null,
-                                            tint = colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(26.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = track.title,
-                                        fontSize = 15.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    val metaLine = buildString {
-                                        append(formatDurationMs(track.durationMs))
-                                        track.albumTitle?.takeIf { it.isNotBlank() }?.let { alb ->
-                                            append(" · ")
-                                            append(alb)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val coverUrl = track.coverUrl(300)
+                                        if (coverUrl != null) {
+                                            AsyncImage(
+                                                model = coverUrl,
+                                                contentDescription = strings.coverDesc,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Rounded.Album,
+                                                contentDescription = null,
+                                                tint = colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(24.dp),
+                                            )
                                         }
                                     }
-                                    Text(
-                                        text = metaLine,
-                                        fontSize = 12.sp,
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = track.title,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        val metaLine = buildString {
+                                            append(formatDurationMs(track.durationMs))
+                                            track.albumTitle?.takeIf { it.isNotBlank() }?.let { alb ->
+                                                append(" · ")
+                                                append(alb)
+                                            }
+                                        }
+                                        Text(
+                                            text = metaLine,
+                                            fontSize = 11.5.sp,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                                if (!track.albumId.isNullOrBlank() && !isLocalTrack) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = strings.openAlbum,
-                                        tint = colorScheme.primary,
-                                        modifier = Modifier.size(22.dp),
-                                    )
+                                Surface(
+                                    onClick = onToggleLike,
+                                    enabled = !isLocalTrack,
+                                    shape = CircleShape,
+                                    color = if (isLiked) LikedPink.copy(alpha = if (deckColors.isDark) 0.22f else 0.16f) else Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.44f),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (isLiked) LikedPink.copy(alpha = 0.55f) else Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f),
+                                    ),
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = if (isLiked) strings.likedAction else strings.likeAction,
+                                            tint = when {
+                                                isLocalTrack -> colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                                isLiked -> LikedPink
+                                                else -> colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        onToggleDislike()
+                                        onDismiss()
+                                    },
+                                    enabled = !isLocalTrack,
+                                    shape = CircleShape,
+                                    color = if (isDisliked) colorScheme.error.copy(alpha = 0.20f) else Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.44f),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (isDisliked) colorScheme.error.copy(alpha = 0.55f) else Color.White.copy(alpha = if (deckColors.isDark) 0.16f else 0.56f),
+                                    ),
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        CrossedHeartIcon(
+                                            isDisliked = isDisliked,
+                                            tint = when {
+                                                isLocalTrack -> colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                                isDisliked -> colorScheme.error
+                                                else -> colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
                                 }
                             }
 
@@ -756,13 +818,29 @@ fun TrackMenuSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onGloballyPositioned { coords -> artistRowBoundsRef[0] = coords.boundsInRoot() }
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(enabled = refs.isNotEmpty()) {
                                         if (refs.size == 1) {
                                             onDismiss()
                                             onOpenArtist(refs[0].id, refs[0].name)
                                         } else if (refs.size > 1) {
-                                            showArtistPicker = true
+                                            val anchor = artistRowBoundsRef[0]
+                                            if (openArtistPickerMenu != null && anchor != null) {
+                                                openArtistPickerMenu(
+                                                    ArtistPickerMenuRequest(
+                                                        artists = refs,
+                                                        anchorBounds = anchor,
+                                                        popupAbove = false,
+                                                        onSelectArtist = { ref ->
+                                                            onDismiss()
+                                                            onOpenArtist(ref.id, ref.name)
+                                                        },
+                                                    ),
+                                                )
+                                            } else {
+                                                showArtistPicker = true
+                                            }
                                         }
                                     }
                                     .padding(2.dp),
@@ -801,6 +879,21 @@ fun TrackMenuSheet(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
+                                if (refs.size > 1) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colorScheme.primary.copy(alpha = 0.16f),
+                                        modifier = Modifier.padding(end = 6.dp),
+                                    ) {
+                                        Text(
+                                            text = refs.size.toString(),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp),
+                                        )
+                                    }
+                                }
                                 if (refs.isNotEmpty()) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -810,161 +903,105 @@ fun TrackMenuSheet(
                                     )
                                 }
                             }
-
-                            if (onOpenComments != null) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    color = hairlineColor,
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            onDismiss()
-                                            onOpenComments()
-                                        }
-                                        .padding(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(colorScheme.surfaceVariant),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChatBubbleOutline,
-                                            contentDescription = strings.trackCommentsTitle,
-                                            tint = if (commentsCount > 0) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = strings.trackCommentsTitle,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (commentsCount > 0) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = colorScheme.primary.copy(alpha = 0.16f),
-                                            modifier = Modifier.padding(end = 6.dp),
-                                        ) {
-                                            Text(
-                                                text = commentsCount.toString(),
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
                         }
                     }
 
-                    // 2. Expressive Vibe Banner
-                    val bannerBrush = remember(colorScheme.primary, deckColors.isDark) {
-                        Brush.horizontalGradient(
-                            listOf(
-                                colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.30f else 0.22f),
-                                colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.14f else 0.10f),
-                                colorScheme.primary.copy(alpha = if (deckColors.isDark) 0.26f else 0.18f),
-                            ),
-                        )
-                    }
-                    Surface(
-                        onClick = {
-                            onDismiss()
-                            onStartWave()
-                        },
-                        enabled = !playbackLocked && !isLocalTrack,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.32f)),
-                        shadowElevation = 0.dp,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(bannerBrush)
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                text = strings.myVibeByTrack,
-                                fontSize = 11.5.sp,
-                                color = colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = track.title,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-
-                    // 3. Three symmetric circular glass actions: Like, Download, Share
+                    // 2. Compact Action Grid
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        QuickCircleAction(
-                            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            label = if (isLiked) strings.likedAction else strings.likeAction,
-                            tint = if (isLiked) LikedPink else colorScheme.onSurface,
-                            glassTint = if (isLiked) LikedPink else Color.Transparent,
-                            enabled = !track.id.startsWith("local_"),
-                            onClick = onToggleLike,
+                        TrackMenuGridTile(
+                            icon = Icons.Rounded.GraphicEq,
+                            label = strings.myWaveTitle,
+                            accent = true,
+                            enabled = !playbackLocked && !isLocalTrack && !isUploadedTrack,
+                            fill = cardFill,
+                            border = cardBorder,
+                            onClick = {
+                                onDismiss()
+                                onStartWave()
+                            },
                             modifier = Modifier.weight(1f),
                         )
-                        QuickCircleAction(
-                            icon = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
-                            label = if (isOffline) strings.downloadedAction else strings.downloadAction,
-                            tint = if (isOffline) colorScheme.primary else colorScheme.onSurface,
-                            glassTint = if (isOffline) colorScheme.primary else Color.Transparent,
-                            enabled = !track.id.startsWith("local_"),
-                            onClick = onDownload,
+                        TrackMenuGridTile(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = strings.addToPlaylistAction,
+                            fill = cardFill,
+                            border = cardBorder,
+                            onClick = {
+                                onDismiss()
+                                onAddToPlaylist()
+                            },
                             modifier = Modifier.weight(1f),
                         )
-                        QuickCircleAction(
+                    }
+
+                    if (canEnqueueInRoom) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TrackMenuGridTile(
+                                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                label = strings.playNextAction,
+                                fill = cardFill,
+                                border = cardBorder,
+                                onClick = {
+                                    onDismiss()
+                                    onPlayNext()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            TrackMenuGridTile(
+                                icon = Icons.Rounded.AddToQueue,
+                                label = strings.addToQueueAction,
+                                fill = cardFill,
+                                border = cardBorder,
+                                onClick = {
+                                    onDismiss()
+                                    onAddToQueue()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!isLocalTrack) {
+                            TrackMenuGridTile(
+                                icon = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
+                                label = if (isOffline) strings.downloadedAction else strings.downloadAction,
+                                accent = isOffline,
+                                fill = cardFill,
+                                border = cardBorder,
+                                onClick = onDownload,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (onShareTrackToFriend != null && !isLocalTrack) {
+                            TrackMenuGridTile(
+                                icon = Icons.Rounded.ChatBubbleOutline,
+                                label = strings.sendToChatAction,
+                                accent = true,
+                                fill = cardFill,
+                                border = cardBorder,
+                                onClick = {
+                                    uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
+                                    onDismiss()
+                                    onShareTrackToFriend(track)
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        TrackMenuGridTile(
                             icon = Icons.Rounded.Share,
                             label = strings.shareAction,
-                            tint = colorScheme.onSurface,
-                            glassTint = Color.Transparent,
-                            enabled = true,
+                            fill = cardFill,
+                            border = cardBorder,
                             onClick = {
                                 if (onOpenShareSheet != null) {
                                     onOpenShareSheet()
@@ -979,7 +1016,7 @@ fun TrackMenuSheet(
                     if (isShuffleEnabled != null && repeatMode != null && onToggleShuffle != null && onCycleRepeat != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             PlaybackModePill(
                                 icon = Icons.Rounded.Shuffle,
@@ -1000,7 +1037,7 @@ fun TrackMenuSheet(
                         }
                     }
 
-                    // 4. Grouped glass action cards: Playback/Queue, Track & Info, Destructive/Reaction
+                    // 3. Single Unified Tools & Info Card
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp),
@@ -1012,76 +1049,37 @@ fun TrackMenuSheet(
                                 .fillMaxWidth()
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                         ) {
-                            MenuSheetRow(
-                                icon = Icons.Rounded.Album,
-                                title = strings.openPlayer,
-                                accent = isCurrentTrack,
-                                onClick = {
-                                    onDismiss()
-                                    onOpenPlayer()
-                                },
-                            )
-                            HorizontalDivider(color = hairlineColor)
-                            MenuSheetRow(
-                                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                title = strings.addToPlaylistAction,
-                                enabled = true,
-                                onClick = {
-                                    onDismiss()
-                                    onAddToPlaylist()
-                                },
-                            )
-                            if (onShareTrackToFriend != null && !isLocalTrack) {
-                                HorizontalDivider(color = hairlineColor)
+                            var hasPrev = false
+                            if (!isCurrentTrack) {
                                 MenuSheetRow(
-                                    icon = Icons.Rounded.ChatBubbleOutline,
-                                    title = strings.sendToChatAction,
-                                    accent = true,
+                                    icon = Icons.Rounded.Album,
+                                    title = strings.openPlayer,
                                     onClick = {
-                                        uiActions.triggerHaptic(PlatterHaptic.LIGHT_TAP)
                                         onDismiss()
-                                        onShareTrackToFriend(track)
+                                        onOpenPlayer()
                                     },
                                 )
+                                hasPrev = true
                             }
-                            HorizontalDivider(color = hairlineColor)
-                            MenuSheetRow(
-                                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                title = strings.playNextAction,
-                                enabled = canEnqueueInRoom,
-                                onClick = {
-                                    onDismiss()
-                                    onPlayNext()
-                                },
-                            )
-                            HorizontalDivider(color = hairlineColor)
-                            MenuSheetRow(
-                                icon = Icons.Rounded.AddToQueue,
-                                title = strings.addToQueueAction,
-                                enabled = canEnqueueInRoom,
-                                onClick = {
-                                    onDismiss()
-                                    onAddToQueue()
-                                },
-                            )
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = cardFill,
-                        border = cardBorder,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
+                            if (onOpenComments != null) {
+                                if (hasPrev) HorizontalDivider(color = hairlineColor)
+                                MenuSheetRow(
+                                    icon = Icons.Rounded.ChatBubbleOutline,
+                                    title = strings.trackCommentsTitle,
+                                    accent = commentsCount > 0,
+                                    trailingText = if (commentsCount > 0) commentsCount.toString() else null,
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenComments()
+                                    },
+                                )
+                                hasPrev = true
+                            }
+                            if (hasPrev) HorizontalDivider(color = hairlineColor)
                             MenuSheetRow(
                                 icon = Icons.Rounded.Lyrics,
                                 title = strings.showLyricsAction,
-                                enabled = !track.id.startsWith("local_"),
+                                enabled = !isLocalTrack,
                                 onClick = { showLyricsModal = true },
                             )
                             if (onOpenCustomLyrics != null) {
@@ -1105,8 +1103,9 @@ fun TrackMenuSheet(
                                 },
                             )
                             val rztAvailable = rztState is RztLookupState.Found
+                            val rztScore = (rztState as? RztLookupState.Found)?.release?.totalScore
                             val rztNeedsVerify = rztState is RztLookupState.CaptchaRequired || rztState is RztLookupState.Unavailable
-                            val rztEnabled = !isLocalTrack && !track.id.startsWith("up_") && rztState !is RztLookupState.NotFound
+                            val rztEnabled = !isLocalTrack && !isUploadedTrack && rztState !is RztLookupState.NotFound
                             val rztTitle = if (rztNeedsVerify) {
                                 "${strings.rztMenuAction} · ${strings.rztMenuVerifySub}"
                             } else {
@@ -1117,12 +1116,25 @@ fun TrackMenuSheet(
                                 icon = Icons.Rounded.Star,
                                 title = rztTitle,
                                 accent = rztAvailable,
+                                trailingText = rztScore?.let { "$it/90" },
                                 enabled = rztEnabled,
                                 onClick = {
                                     onDismiss()
                                     onOpenRzt()
                                 },
                             )
+                            if (!isLocalTrack && !isUploadedTrack) {
+                                HorizontalDivider(color = hairlineColor)
+                                MenuSheetRow(
+                                    icon = if (linkCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    title = if (linkCopied) strings.copiedShortLabel else strings.copyLinkAction,
+                                    accent = linkCopied,
+                                    onClick = {
+                                        uiActions.copyToClipboard(strings.copyLinkAction, buildTrackShareText(track))
+                                        linkCopied = true
+                                    },
+                                )
+                            }
                             if (onSetSleepTimerMinutes != null || onSetSleepTimerEndOfTrack != null) {
                                 val sleepBadge = when {
                                     sleepTimerState.untilTrackEnd -> strings.sleepTimerEndOfTrack
@@ -1160,21 +1172,8 @@ fun TrackMenuSheet(
                                     )
                                 }
                             }
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = cardFill,
-                        border = cardBorder,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
                             if (removeActionLabel != null && onRemoveAction != null) {
+                                HorizontalDivider(color = hairlineColor)
                                 MenuSheetRow(
                                     icon = Icons.Rounded.DeleteOutline,
                                     title = removeActionLabel,
@@ -1184,25 +1183,7 @@ fun TrackMenuSheet(
                                         onDismiss()
                                     },
                                 )
-                                HorizontalDivider(color = hairlineColor)
                             }
-                            MenuSheetRow(
-                                icon = null,
-                                customLeading = {
-                                    CrossedHeartIcon(
-                                        isDisliked = isDisliked,
-                                        tint = if (isDisliked) colorScheme.error else colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                },
-                                title = if (isDisliked) strings.dislikedAction else strings.dislikeAction,
-                                titleColor = if (isDisliked) colorScheme.error else colorScheme.onSurface,
-                                enabled = !track.id.startsWith("local_"),
-                                onClick = {
-                                    onToggleDislike()
-                                    onDismiss()
-                                },
-                            )
                         }
                     }
                 }
@@ -1288,63 +1269,46 @@ private fun PlaybackModePill(
 }
 
 @Composable
-private fun QuickCircleAction(
+private fun TrackMenuGridTile(
     icon: ImageVector,
     label: String,
-    tint: Color,
-    glassTint: Color,
-    enabled: Boolean,
+    fill: Color,
+    border: BorderStroke,
+    accent: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val deckColors = LocalPlatterDeckColors.current
+    val contentTint = when {
+        !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+        accent -> colorScheme.primary
+        else -> colorScheme.onSurface
+    }
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
-        color = Color.White.copy(alpha = if (deckColors.isDark) 0.06f else 0.44f),
-        border = BorderStroke(
-            0.8.dp,
-            if (glassTint.alpha > 0.01f) {
-                glassTint.copy(alpha = 0.45f)
-            } else {
-                Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.56f)
-            },
-        ),
-        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = if (accent && enabled) colorScheme.primary.copy(alpha = 0.16f) else fill,
+        border = if (accent && enabled) BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.48f)) else border,
+        modifier = modifier.height(44.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .size(44.dp)
-                    .liquidGlassSurface(
-                        shape = CircleShape,
-                        isDark = deckColors.isDark,
-                        tint = glassTint,
-                    ),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = if (enabled) tint else tint.copy(alpha = 0.4f),
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentTint,
+                modifier = Modifier.size(16.dp),
+            )
             Text(
                 text = label,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
-                color = if (enabled) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                color = contentTint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

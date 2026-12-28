@@ -78,6 +78,9 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.platter.music.data.api.TrackCommentDto
 import com.platter.music.domain.model.Track
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.PlatterStrings
@@ -302,9 +305,12 @@ internal fun TrackCommentsSheet(
                         else -> {
                             LazyColumn(
                                 state = listState,
+                                flingBehavior = rememberPlatterFlingBehavior(),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .platterJellyOverscroll(allowStartBounce = LocalPlatformUiActions.current.isDesktop, allowEndBounce = true),
                             ) {
                                 items(comments, key = { it.id }) { comment ->
                                     val canDelete = comment.canDelete || (myUid != null && comment.authorUid == myUid)

@@ -157,6 +157,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -227,6 +228,7 @@ import com.platter.music.platform.LocalDesktopTitleBarInset
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.LocalPlatformUiActions
 import com.platter.music.platform.PlatformBackHandler
+import com.platter.music.platform.PlatformDisableSystemOverscroll
 import com.platter.music.platform.PlatformUiActions
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.platform.buildAmbientCoverImageRequest
@@ -241,6 +243,8 @@ import com.platter.music.ui.collection.AllAlbumsSheetRequest
 import com.platter.music.ui.collection.CollectionScreen
 import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
 import com.platter.music.ui.components.AddToPlaylistDialog
+import com.platter.music.ui.components.ArtistPickerMenuRequest
+import com.platter.music.ui.components.ArtistPickerOverlayHost
 import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.FireworkBurstOverlay
 import com.platter.music.ui.components.HoldReactionButton
@@ -248,6 +252,7 @@ import com.platter.music.ui.components.IncomingReactionBackgroundOverlay
 import com.platter.music.ui.components.IncomingReactionState
 import com.platter.music.ui.components.IncomingReactionToastOverlay
 import com.platter.music.ui.components.LikedPink
+import com.platter.music.ui.components.LocalOpenArtistPickerMenu
 import com.platter.music.ui.components.LivingLightAuroraBackground
 import com.platter.music.ui.components.PlatterLayeredOverlayHost
 import com.platter.music.ui.components.PlatterMotion
@@ -484,6 +489,7 @@ fun PlatterRoot(
     var activeMenuRemoveAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var activeAllAlbumsRequest by remember { mutableStateOf<AllAlbumsSheetRequest?>(null) }
     var activeRepeatMenuRequest by remember { mutableStateOf<RepeatHoldMenuRequest?>(null) }
+    var activeArtistPickerRequest by remember { mutableStateOf<ArtistPickerMenuRequest?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var statsTrack by remember { mutableStateOf<Track?>(null) }
     var activeRztTrack by remember { mutableStateOf<Track?>(null) }
@@ -990,6 +996,7 @@ fun PlatterRoot(
         activeMenuRemoveAction = null
         activeAllAlbumsRequest = null
         activeRepeatMenuRequest = null
+        activeArtistPickerRequest = null
         statsTrack = null
         addToPlaylistTrack = null
         isMiniQueueExpanded = false
@@ -1036,10 +1043,22 @@ fun PlatterRoot(
     }
 
     fun openArtist(artistId: Long, name: String, pushToStack: Boolean = true) {
+        if (artistId <= 0L) return
         openedCrate = null
         showQueueSheet = false
+        showSettings = false
+        showListeningRoom = false
+        activeAllAlbumsRequest = null
         if (pagerState.currentPage != PlatterTab.COLLECTION.ordinal) {
-            scope.launch { pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring) }
+            pagerScrollJob?.cancel()
+            val launchedJob = scope.launch {
+                try {
+                    pagerState.animateScrollToPage(PlatterTab.COLLECTION.ordinal, animationSpec = PlatterMotion.PagerSnapSpring)
+                } finally {
+                    if (pagerScrollJob === coroutineContext[Job]) pagerScrollJob = null
+                }
+            }
+            pagerScrollJob = launchedJob
         }
         if (pushToStack) {
             artistStack = if (artistStack.lastOrNull()?.first == artistId) {
@@ -1069,7 +1088,8 @@ fun PlatterRoot(
                 val briefRes = briefDeferred.await()
                 val page0Res = page0Deferred.await()
                 val brief = briefRes.getOrNull()
-                if (brief == null && page0Res.isFailure) {
+                val page0 = page0Res.getOrDefault(emptyList())
+                if (brief == null && (page0Res.isFailure || page0.isEmpty())) {
                     val err = briefRes.exceptionOrNull() ?: page0Res.exceptionOrNull()
                     val msg = err?.localizedMessage ?: strings.artistLoadFailedMsg
                     if (artistStack.lastOrNull()?.first == artistId) {
@@ -1078,7 +1098,6 @@ fun PlatterRoot(
                     }
                     return@launch
                 }
-                val page0 = page0Res.getOrDefault(emptyList())
                 if (artistStack.lastOrNull()?.first != artistId) return@launch
                 if (brief != null) {
                     artistPageData = brief
@@ -1962,6 +1981,7 @@ fun PlatterRoot(
 
     val openAllAlbumsSheet = remember { { req: AllAlbumsSheetRequest -> activeAllAlbumsRequest = req } }
     val openRepeatHoldMenu = remember { { req: RepeatHoldMenuRequest -> activeRepeatMenuRequest = req } }
+    val openArtistPickerMenu = remember { { req: ArtistPickerMenuRequest -> activeArtistPickerRequest = req } }
 
     val isFckCensorTrackChecker = remember(fckCensorCatalog, settings.fckCensorEnabled) {
         { trackId: String ->
@@ -2091,7 +2111,9 @@ fun PlatterRoot(
             LocalIsFckCensorTrack provides isFckCensorTrackChecker,
             LocalOpenAllAlbumsSheet provides openAllAlbumsSheet,
             LocalOpenRepeatHoldMenu provides openRepeatHoldMenu,
+            LocalOpenArtistPickerMenu provides openArtistPickerMenu,
         ) {
+            PlatformDisableSystemOverscroll {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2281,6 +2303,7 @@ fun PlatterRoot(
                     activeMenuTrack,
                     activeAllAlbumsRequest,
                     activeRepeatMenuRequest,
+                    activeArtistPickerRequest,
                     bottomNavBaseEligible,
                     showingModalQueueSheet,
                     openedCrate,
@@ -2302,6 +2325,7 @@ fun PlatterRoot(
                                 (activeMenuTrack != null && !activeMenuFromDisc) ||
                                 activeAllAlbumsRequest != null ||
                                 activeRepeatMenuRequest != null ||
+                                activeArtistPickerRequest != null ||
                                 (bottomNavBaseEligible && navNeedsContentBackdrop))
                     }
                 }
@@ -3097,6 +3121,8 @@ fun PlatterRoot(
                                     null
                                 },
                             )
+                            }
+                            }
                             HolidaySnowDepthSlot(
                                 plane = 1,
                                 zIndex = 1.5f,
@@ -3107,8 +3133,6 @@ fun PlatterRoot(
                                 zIndex = 2.5f,
                                 ownerPage = PlatterTab.COLLECTION.ordinal,
                             )
-                            }
-                            }
                             PlatterLayeredOverlayHost(
                                 target = openedArtistId?.let { it to openedArtistName },
                                 style = if (isDesktopShell) PlatterOverlayStyle.VERTICAL_SLIDE else PlatterOverlayStyle.CARD_PUSH_RIGHT,
@@ -3124,26 +3148,17 @@ fun PlatterRoot(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
+                                            .padding(top = desktopTitleBarInset)
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
                                                 onClick = {},
                                             ),
                                     ) {
-                                        Spacer(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(colorScheme.background)
-                                                .drawBehind {
-                                                    if (bgBackdrop.isReady) {
-                                                        drawLayer(bgBackdrop.layer)
-                                                    }
-                                                }
-                                                .background(Color.Black.copy(alpha = 0.22f)),
-                                        )
                                         ArtistScreen(
                                             artistName = activeArtistName,
                                             pageData = artistPageData,
+                                            fallbackArtistId = activeArtistId,
                                             tracks = artistTracks,
                                             isLoading = isArtistLoading,
                                             errorMessage = artistErrorMessage,
@@ -3574,13 +3589,13 @@ fun PlatterRoot(
                     .liquidGlassBackdropSource(
                         bgBackdrop,
                         enabled = !showRecap && !showHolidayRecap && activeRztTrack == null,
-                        minRecordIntervalMs = 48L,
+                        minRecordIntervalMs = 24L,
                         minRecordIntervalMsProvider = {
                             if (kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
                                 schemeBlendProgress.value < 0.999f ||
                                 bgIntensityState.value in 0.002f..0.998f
                             ) {
-                                48L
+                                24L
                             } else {
                                 4_000L
                             }
@@ -3804,12 +3819,12 @@ fun PlatterRoot(
                     .liquidGlassBackdropSource(
                         discBackdrop,
                         enabled = needsDiscBackdrop,
-                        minRecordIntervalMs = 32L,
+                        minRecordIntervalMs = 24L,
                         minRecordIntervalMsProvider = {
                             when {
                                 kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f ||
                                     schemeBlendProgress.value < 0.999f ||
-                                    (System.nanoTime() - lastDiscEffectNanos[0]) < 250_000_000L -> 32L
+                                    (System.nanoTime() - lastDiscEffectNanos[0]) < 250_000_000L -> 24L
                                 playerState.isPlaying -> 64L
                                 else -> 4_000L
                             }
@@ -3994,7 +4009,14 @@ fun PlatterRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(desktopStartInsetMod)
-                    .zIndex(24f),
+                    .then(
+                        if (searchCoveredBySubpage) {
+                            Modifier.layout { _, _ -> layout(0, 0) {} }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .zIndex(if (searchCoveredBySubpage) -1f else 24f),
             ) { _, triggerDismiss ->
                 Box(
                     modifier = (if (searchCoveredBySubpage) {
@@ -4628,6 +4650,25 @@ fun PlatterRoot(
                 request = req,
                 onDismiss = { activeRepeatMenuRequest = null },
                 modifier = Modifier.zIndex(40f),
+            )
+        }
+
+        activeArtistPickerRequest?.let { req ->
+            ArtistPickerOverlayHost(
+                request = req,
+                resolveCachedAvatar = { id ->
+                    app.repository.getKnownArtistAvatarUrl(id, 200)
+                        ?: latestCrates.firstOrNull { it.type == CrateType.ARTIST && it.ownerUid == id }?.coverUrl(200)
+                        ?: formatYandexCoverUrl(
+                            latestListeningStats.topArtists.firstOrNull { it.artistId == id }?.coverUri,
+                            200,
+                        )
+                },
+                fetchArtistAvatar = { id ->
+                    app.repository.getArtistAvatar(id)?.let { raw -> formatYandexCoverUrl(raw, 200) }
+                },
+                onDismiss = { activeArtistPickerRequest = null },
+                modifier = Modifier.zIndex(41f),
             )
         }
 
@@ -5385,6 +5426,7 @@ fun PlatterRoot(
             onDismiss = { statsTrack = null },
         )
     }
+            }
         }
     }
 }

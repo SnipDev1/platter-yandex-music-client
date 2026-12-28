@@ -111,6 +111,9 @@ import com.platter.music.ui.theme.GlassCircleButton
 import com.platter.music.ui.theme.LocalPlatterDeckColors
 import com.platter.music.ui.theme.LocalPlatterStrings
 import com.platter.music.ui.theme.formatDurationMs
+import androidx.compose.foundation.gestures.Orientation
+import com.platter.music.ui.components.platterJellyOverscroll
+import com.platter.music.ui.components.rememberPlatterFlingBehavior
 import com.platter.music.ui.theme.liquidGlass
 import kotlinx.coroutines.delay
 
@@ -220,9 +223,11 @@ fun SearchScreen(
                     val animationsActive = LocalPlatterAnimationsActive.current
                     LazyColumn(
                         state = searchListState,
+                        flingBehavior = rememberPlatterFlingBehavior(),
                         modifier = Modifier
                             .fillMaxSize()
-                            .widthIn(max = 860.dp),
+                            .widthIn(max = 860.dp)
+                            .platterJellyOverscroll(),
                         contentPadding = PaddingValues(
                             start = 14.dp,
                             top = statusTop + 68.dp,
@@ -254,6 +259,8 @@ fun SearchScreen(
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        flingBehavior = rememberPlatterFlingBehavior(),
+                                        modifier = Modifier.platterJellyOverscroll(Orientation.Horizontal),
                                     ) {
                                         itemsIndexed(results.artists, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchArtist" }) { _, artist ->
                                             Column(
@@ -357,7 +364,7 @@ fun SearchScreen(
                                                     size = 46.dp,
                                                     isPopular = track.isPopular || popularTrackIds.contains(track.id),
                                                     isPersonalTop = personalTopTrackIds.contains(track.id),
-                                                    playCount = listeningStats.countFor(track.id, playStatsPeriod, 0),
+                                                    playCount = listeningStats.countFor(track.id, PlayStatsPeriod.ALL_TIME, 0),
                                                     playStatsPeriod = playStatsPeriod,
                                                     showCornerRibbon = false,
                                                     onCyclePlayStatsPeriod = onCyclePlayStatsPeriod,
@@ -493,6 +500,8 @@ fun SearchScreen(
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        flingBehavior = rememberPlatterFlingBehavior(),
+                                        modifier = Modifier.platterJellyOverscroll(Orientation.Horizontal),
                                     ) {
                                         itemsIndexed(results.albums, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchAlbum" }) { _, album ->
                                             CollectionCard(
@@ -535,6 +544,8 @@ fun SearchScreen(
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        flingBehavior = rememberPlatterFlingBehavior(),
+                                        modifier = Modifier.platterJellyOverscroll(Orientation.Horizontal),
                                     ) {
                                         itemsIndexed(results.playlists, key = { idx, item -> "${item.id}_$idx" }, contentType = { _, _ -> "searchPlaylist" }) { _, pl ->
                                             CollectionCard(
