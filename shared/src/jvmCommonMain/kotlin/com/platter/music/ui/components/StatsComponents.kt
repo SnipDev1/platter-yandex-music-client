@@ -1,6 +1,10 @@
 package com.platter.music.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -9,12 +13,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,8 +30,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,15 +56,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -65,9 +78,12 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
@@ -95,6 +111,8 @@ import com.platter.music.domain.TrackDetailedAnalytics
 import com.platter.music.domain.TrackListeningStats
 import com.platter.music.domain.model.Crate
 import com.platter.music.domain.model.Track
+import com.platter.music.platform.LocalPlatformUiActions
+import com.platter.music.platform.PlatformBackHandler
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -107,6 +125,7 @@ import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassSurface
 import com.platter.music.ui.theme.modalGlassContainerColor
 import java.util.Locale
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private fun formatRibbonCount(count: Int): String = when {
@@ -881,11 +900,6 @@ fun TopArtistsSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = strings.statsCaps,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.primary,
-                    )
-                    Text(
                         text = strings.topArtistsTitle,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
@@ -1084,76 +1098,223 @@ private fun TopArtistRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+sealed interface TopStatsOverlayRequest {
+    data object Artists : TopStatsOverlayRequest
+    data class Tracks(
+        val period: PlayStatsPeriod,
+        val tracksById: Map<String, Track>,
+    ) : TopStatsOverlayRequest
+    data class Albums(
+        val period: PlayStatsPeriod,
+        val tracksByAlbumId: Map<String, Track>,
+        val savedAlbumsById: Map<String, Crate>,
+    ) : TopStatsOverlayRequest
+}
+
+val LocalOpenTopStatsOverlay = compositionLocalOf<((TopStatsOverlayRequest) -> Unit)?> { null }
+
+/**
+ * In-window liquid-glass sheet matching RecordCrateSheet (Likes/Playlists) styling:
+ * centered title + subtle subtitle below, rounded glass card, drag-to-dismiss, and jelly overscroll.
+ */
+@Composable
+private fun StatsGlassSheetFrame(
+    title: String,
+    subtitle: String?,
+    isAtTop: () -> Boolean,
+    isScrollInProgress: () -> Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable (triggerDismiss: () -> Unit) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val sheetProgress = remember { Animatable(0f) }
+    var isDismissing by remember { mutableStateOf(false) }
+    val swipeState = rememberVerticalSheetSwipeState(
+        isAtTop = isAtTop,
+        isScrollInProgress = isScrollInProgress,
+        onDismiss = onDismiss,
+    )
+    val triggerDismiss: () -> Unit = {
+        if (!isDismissing && !swipeState.isDismissing) {
+            isDismissing = true
+            scope.launch {
+                sheetProgress.animateTo(0f, tween(290, easing = FastOutSlowInEasing))
+                onDismiss()
+            }
+        }
+    }
+    PlatformBackHandler(onBack = triggerDismiss)
+    LaunchedEffect(Unit) {
+        sheetProgress.animateTo(1f, spring(dampingRatio = 0.92f, stiffness = 200f))
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
+        val sheetFraction = if (isLandscape) 0.86f else 0.91f
+        val sheetHeightPx = with(density) { (maxHeight * sheetFraction).toPx().coerceAtLeast(1f) }
+        LaunchedEffect(sheetHeightPx) {
+            swipeState.sheetHeightPx = sheetHeightPx
+        }
+        val effectiveOpenProvider = {
+            val dragFrac = (kotlin.math.abs(swipeState.dragOffsetY.value) / sheetHeightPx).coerceIn(0f, 1f)
+            (sheetProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
+        }
+        val curSlideYProvider: () -> Float = {
+            val openF = sheetProgress.value.coerceIn(0f, 1f)
+            ((1f - openF) * sheetHeightPx + swipeState.dragOffsetY.value).coerceAtLeast(0f)
+        }
+        val sheetShape = if (isLandscape) RoundedCornerShape(24.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        val baseScrim = glassSheetScrimColor(deckColors.isDark)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    drawRect(baseScrim.copy(alpha = baseScrim.alpha * effectiveOpenProvider()))
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = triggerDismiss,
+                ),
+        )
+
+        Box(
+            modifier = Modifier
+                .align(if (isLandscape) Alignment.Center else Alignment.BottomCenter)
+                .nestedScroll(swipeState.nestedScrollConnection),
+        ) {
+            val sizeMod = if (isLandscape) {
+                Modifier.fillMaxWidth(0.76f).widthIn(max = 600.dp).fillMaxHeight(sheetFraction)
+            } else {
+                Modifier.fillMaxWidth().widthIn(max = 820.dp).fillMaxHeight(sheetFraction).displayCutoutPadding()
+            }
+            Surface(
+                modifier = sizeMod
+                    .graphicsLayer {
+                        translationY = curSlideYProvider()
+                        alpha = sheetProgress.value.coerceIn(0f, 1f)
+                    }
+                    .liquidGlass(
+                        cornerRadius = 24.dp,
+                        isDark = deckColors.isDark,
+                        tint = colorScheme.primary.copy(alpha = 0.45f),
+                        strong = true,
+                        useContentBackdrop = false,
+                        blurRadius = 0.dp,
+                        refractionThickness = 16.dp,
+                        dispersion = 4.4f,
+                        glareFactor = 0.16f,
+                        fresnelFactor = 0.06f,
+                        shapeOverride = sheetShape,
+                        translationOffsetProvider = { Offset(0f, curSlideYProvider()) },
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                shape = sheetShape,
+                color = Color.Transparent,
+                contentColor = colorScheme.onBackground,
+                shadowElevation = 0.dp,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(swipeState.handleDragModifier)
+                            .padding(horizontal = 18.dp)
+                            .padding(top = 10.dp, bottom = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        SheetHandleOrDesktopClose(
+                            onDismiss = triggerDismiss,
+                            handleColor = colorScheme.outline.copy(alpha = 0.72f),
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = subtitle,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp)) {
+                        content(triggerDismiss)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun AllTopArtistsSheet(
     snapshot: ListeningStatsSnapshot,
     onOpenArtist: (Long, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val uiActions = LocalPlatformUiActions.current
+    val listState = rememberLazyListState()
     var expandedArtistId by remember(snapshot) { mutableStateOf(snapshot.topArtists.firstOrNull()?.artistId) }
+    val subtitle = snapshot.periodRangeLabel.takeIf { it.isNotBlank() }?.let {
+        strings.localizedPeriodRange(PlayStatsPeriod.YEAR, it)
+    } ?: snapshot.topArtists.size.toString()
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colorScheme.surface,
-        contentColor = colorScheme.onSurface,
-    ) {
-        Column(
+    StatsGlassSheetFrame(
+        title = strings.topArtistsTitle,
+        subtitle = subtitle,
+        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isScrollInProgress = { listState.isScrollInProgress },
+        onDismiss = onDismiss,
+    ) { triggerDismiss ->
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberPlatterFlingBehavior(),
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp),
+                .fillMaxSize()
+                .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true),
+            contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        text = strings.statsCaps,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.primary,
-                    )
-                    Text(
-                        text = strings.topArtistsTitle,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onSurface,
-                    )
-                    if (snapshot.periodRangeLabel.isNotBlank()) {
-                        Text(
-                            text = strings.localizedPeriodRange(PlayStatsPeriod.YEAR, snapshot.periodRangeLabel),
-                            fontSize = 12.sp,
-                            color = colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                itemsIndexed(snapshot.topArtists, key = { _, a -> a.artistId }) { idx, artist ->
-                    TopArtistRow(
-                        rank = idx + 1,
-                        artist = artist,
-                        expanded = expandedArtistId == artist.artistId,
-                        onToggleExpand = {
-                            expandedArtistId = if (expandedArtistId == artist.artistId) null else artist.artistId
-                        },
-                        onOpenArtist = {
-                            onDismiss()
-                            onOpenArtist(artist.artistId, artist.name)
-                        },
-                    )
-                }
+            itemsIndexed(snapshot.topArtists, key = { _, a -> a.artistId }) { idx, artist ->
+                TopArtistRow(
+                    rank = idx + 1,
+                    artist = artist,
+                    expanded = expandedArtistId == artist.artistId,
+                    onToggleExpand = {
+                        expandedArtistId = if (expandedArtistId == artist.artistId) null else artist.artistId
+                    },
+                    onOpenArtist = {
+                        triggerDismiss()
+                        onOpenArtist(artist.artistId, artist.name)
+                    },
+                )
             }
         }
     }
@@ -1307,7 +1468,6 @@ fun TopTracksSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(strings.statsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                     Text(strings.topTracksTitle, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
                 }
                 if (entries.size > 5) {
@@ -1414,7 +1574,6 @@ private fun TopTrackStatRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AllTopTracksSheet(
     snapshot: ListeningStatsSnapshot,
@@ -1432,57 +1591,51 @@ fun AllTopTracksSheet(
 ) {
     val entries = remember(snapshot, period, tracksById) { buildTopTrackEntries(snapshot, period, tracksById, limit = 50) }
     val playableList = remember(entries) { entries.mapNotNull { it.track } }
-    val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val uiActions = LocalPlatformUiActions.current
+    val listState = rememberLazyListState()
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colorScheme.surface,
-        contentColor = colorScheme.onSurface,
-    ) {
-        Column(
+    StatsGlassSheetFrame(
+        title = strings.topTracksTitle,
+        subtitle = strings.formatTrackCount(entries.size),
+        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isScrollInProgress = { listState.isScrollInProgress },
+        onDismiss = onDismiss,
+    ) { triggerDismiss ->
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberPlatterFlingBehavior(),
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp),
+                .fillMaxSize()
+                .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true),
+            contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            Text(strings.statsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
-            Text(strings.topTracksTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
-            Spacer(modifier = Modifier.height(10.dp))
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                itemsIndexed(entries, key = { _, e -> e.trackId }) { idx, entry ->
-                    TopTrackStatRow(
-                        rank = idx + 1,
-                        entry = entry,
-                        period = period,
-                        isPersonalTop = personalTopTrackIds.contains(entry.trackId),
-                        hapticsEnabled = hapticsEnabled,
-                        onClick = {
-                            entry.track?.let {
-                                onDismiss()
-                                onPlayTrack(it, playableList.ifEmpty { listOf(it) })
+            itemsIndexed(entries, key = { _, e -> e.trackId }) { idx, entry ->
+                TopTrackStatRow(
+                    rank = idx + 1,
+                    entry = entry,
+                    period = period,
+                    isPersonalTop = personalTopTrackIds.contains(entry.trackId),
+                    hapticsEnabled = hapticsEnabled,
+                    onClick = {
+                        entry.track?.let {
+                            triggerDismiss()
+                            onPlayTrack(it, playableList.ifEmpty { listOf(it) })
+                        }
+                    },
+                    onLongPress = onLongPressTrack?.let { cb ->
+                        {
+                            entry.track?.let { tr ->
+                                triggerDismiss()
+                                cb(tr)
                             }
-                        },
-                        onLongPress = onLongPressTrack?.let { cb ->
-                            {
-                                entry.track?.let { tr ->
-                                    onDismiss()
-                                    cb(tr)
-                                }
-                            }
-                        },
-                        onDragToQueueStart = onDragTracksToQueueStart,
-                        onDragToQueueMove = onDragTracksToQueueMove,
-                        onDragToQueueEnd = onDragTracksToQueueEnd,
-                        onDragToQueueCancel = onDragTracksToQueueCancel,
-                    )
-                }
+                        }
+                    },
+                    onDragToQueueStart = onDragTracksToQueueStart,
+                    onDragToQueueMove = onDragTracksToQueueMove,
+                    onDragToQueueEnd = onDragTracksToQueueEnd,
+                    onDragToQueueCancel = onDragTracksToQueueCancel,
+                )
             }
         }
     }
@@ -1530,7 +1683,6 @@ fun TopAlbumsSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(strings.statsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
                     Text(strings.topAlbumsTitle, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
                 }
                 if (entries.size > 5) {
@@ -1588,7 +1740,6 @@ private fun TopAlbumStatRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AllTopAlbumsSheet(
     snapshot: ListeningStatsSnapshot,
@@ -1601,40 +1752,34 @@ fun AllTopAlbumsSheet(
     val entries = remember(snapshot, period, tracksByAlbumId, savedAlbumsById) {
         buildTopAlbumEntries(snapshot, period, tracksByAlbumId, savedAlbumsById, limit = 50)
     }
-    val colorScheme = MaterialTheme.colorScheme
     val strings = LocalPlatterStrings.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val uiActions = LocalPlatformUiActions.current
+    val listState = rememberLazyListState()
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colorScheme.surface,
-        contentColor = colorScheme.onSurface,
-    ) {
-        Column(
+    StatsGlassSheetFrame(
+        title = strings.topAlbumsTitle,
+        subtitle = "${strings.statsPeriodFull(period)} · ${entries.size}",
+        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isScrollInProgress = { listState.isScrollInProgress },
+        onDismiss = onDismiss,
+    ) { triggerDismiss ->
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberPlatterFlingBehavior(),
             modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp),
+                .fillMaxSize()
+                .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true),
+            contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            Text(strings.statsCaps, style = MaterialTheme.typography.labelSmall, color = colorScheme.primary)
-            Text(strings.topAlbumsTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
-            Spacer(modifier = Modifier.height(10.dp))
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                itemsIndexed(entries, key = { _, a -> a.albumId }) { idx, album ->
-                    TopAlbumStatRow(
-                        rank = idx + 1,
-                        album = album,
-                        onClick = {
-                            onDismiss()
-                            onOpenAlbum(album.albumId)
-                        },
-                    )
-                }
+            itemsIndexed(entries, key = { _, a -> a.albumId }) { idx, album ->
+                TopAlbumStatRow(
+                    rank = idx + 1,
+                    album = album,
+                    onClick = {
+                        triggerDismiss()
+                        onOpenAlbum(album.albumId)
+                    },
+                )
             }
         }
     }

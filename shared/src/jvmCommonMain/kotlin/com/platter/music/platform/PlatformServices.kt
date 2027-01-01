@@ -222,4 +222,16 @@ interface PlatformUiActions {
     ): String?
 
     fun copyLocalAudioToTempFile(uriString: String, destFile: File, maxBytes: Long): Boolean = false
+
+    suspend fun sharePngImage(
+        fileName: String,
+        pngBytes: ByteArray,
+        title: String,
+        caption: String = "",
+    ): ShareOutcome? = null
+
+    suspend fun savePngImage(
+        fileName: String,
+        pngBytes: ByteArray,
+    ): String? = null
 }

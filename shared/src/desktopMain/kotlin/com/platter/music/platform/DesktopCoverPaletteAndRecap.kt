@@ -541,7 +541,7 @@ internal object DesktopRecapExporter {
         color = argb
     }
 
-    private fun copyPosterToClipboard(pngBytes: ByteArray, summaryText: String) {
+    internal fun copyPosterToClipboard(pngBytes: ByteArray, summaryText: String) {
         if (GraphicsEnvironment.isHeadless()) return
         runCatching {
             val image = ImageIO.read(ByteArrayInputStream(pngBytes))

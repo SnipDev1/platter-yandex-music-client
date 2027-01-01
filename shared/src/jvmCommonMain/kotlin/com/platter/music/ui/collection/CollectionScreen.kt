@@ -167,9 +167,11 @@ import com.platter.music.platform.PlatformBackHandler
 import com.platter.music.platform.PlatterHaptic
 import com.platter.music.ui.components.AllTopAlbumsSheet
 import com.platter.music.ui.components.AllTopArtistsSheet
+import com.platter.music.ui.components.AllTopTracksSheet
+import com.platter.music.ui.components.LocalOpenTopStatsOverlay
 import com.platter.music.ui.components.PlatterMotion
 import com.platter.music.ui.components.SheetHandleOrDesktopClose
-import com.platter.music.ui.components.AllTopTracksSheet
+import com.platter.music.ui.components.TopStatsOverlayRequest
 import com.platter.music.ui.components.DiscMedalStyle
 import com.platter.music.ui.components.DownloadedTrayIconVector
 import com.platter.music.ui.components.FriendInitialsAvatar
@@ -312,6 +314,7 @@ fun CollectionScreen(
     var showAllTopArtistsSheet by remember { mutableStateOf(false) }
     var showAllTopTracksSheet by remember { mutableStateOf(false) }
     var showAllTopAlbumsSheet by remember { mutableStateOf(false) }
+    val openTopStatsOverlay = LocalOpenTopStatsOverlay.current
     var newPlaylistTitle by remember { mutableStateOf("") }
     var playlistActionTarget by remember { mutableStateOf<Crate?>(null) }
     var playlistRenameTarget by remember { mutableStateOf<Crate?>(null) }
@@ -888,7 +891,13 @@ fun CollectionScreen(
                 TopArtistsSection(
                     snapshot = listeningStats,
                     onOpenArtist = onOpenArtist,
-                    onShowAll = { showAllTopArtistsSheet = true },
+                    onShowAll = {
+                        if (openTopStatsOverlay != null) {
+                            openTopStatsOverlay(TopStatsOverlayRequest.Artists)
+                        } else {
+                            showAllTopArtistsSheet = true
+                        }
+                    },
                     onOpenRecap = onOpenRecap,
                 )
             }
@@ -908,7 +917,13 @@ fun CollectionScreen(
                     onDragTracksToQueueMove = onDragTracksToQueueMove,
                     onDragTracksToQueueEnd = onDragTracksToQueueEnd,
                     onDragTracksToQueueCancel = onDragTracksToQueueCancel,
-                    onShowAll = { showAllTopTracksSheet = true },
+                    onShowAll = {
+                        if (openTopStatsOverlay != null) {
+                            openTopStatsOverlay(TopStatsOverlayRequest.Tracks(playStatsPeriod, statsTracksById))
+                        } else {
+                            showAllTopTracksSheet = true
+                        }
+                    },
                 )
             }
         }
@@ -921,7 +936,15 @@ fun CollectionScreen(
                     tracksByAlbumId = tracksByAlbumId,
                     savedAlbumsById = savedAlbumsById,
                     onOpenAlbum = onOpenAlbumById,
-                    onShowAll = { showAllTopAlbumsSheet = true },
+                    onShowAll = {
+                        if (openTopStatsOverlay != null) {
+                            openTopStatsOverlay(
+                                TopStatsOverlayRequest.Albums(playStatsPeriod, tracksByAlbumId, savedAlbumsById),
+                            )
+                        } else {
+                            showAllTopAlbumsSheet = true
+                        }
+                    },
                 )
             }
         }

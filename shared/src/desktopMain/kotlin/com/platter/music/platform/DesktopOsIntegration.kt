@@ -829,6 +829,36 @@ class DesktopPlatformUiActions(
         summaryText = summaryText,
     )
 
+    override suspend fun savePngImage(
+        fileName: String,
+        pngBytes: ByteArray,
+    ): String? = withContext(Dispatchers.IO) {
+        if (pngBytes.isEmpty()) return@withContext null
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "platter_card.png" }
+        val finalName = if (safeName.endsWith(".png", ignoreCase = true)) safeName else "$safeName.png"
+        runCatching {
+            val baseDir = runCatching {
+                File(DesktopPlatformPaths.defaultPicturesDir(), "Platter").apply { mkdirs() }
+                    .takeIf { it.isDirectory && it.canWrite() }
+            }.getOrNull() ?: File(paths.filesDir, "shared_cards").apply { mkdirs() }
+            val out = File(baseDir, finalName)
+            out.writeBytes(pngBytes)
+            out.absolutePath
+        }.getOrNull()
+    }
+
+    override suspend fun sharePngImage(
+        fileName: String,
+        pngBytes: ByteArray,
+        title: String,
+        caption: String,
+    ): ShareOutcome? {
+        val savedPath = savePngImage(fileName, pngBytes) ?: return null
+        DesktopRecapExporter.copyPosterToClipboard(pngBytes, caption.ifBlank { title })
+        val strings = resolveStrings(preferences.settings.value.appLanguage)
+        return ShareOutcome.CopiedOrSaved(strings.lyricsCardSavedDesktopMsg(savedPath))
+    }
+
     override suspend fun checkLatestUpdate(): ReleaseUpdate? {
         return AppUpdater.checkLatestRelease(
             currentVersion = appVersionName,

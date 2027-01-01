@@ -451,6 +451,18 @@ class PlatterApp : Application() {
                 return ShareOutcome.OpenedSystemShare
             }
 
+            override suspend fun savePngImage(
+                fileName: String,
+                pngBytes: ByteArray,
+            ): String? = AndroidMediaHelper.savePngImage(this@PlatterApp, fileName, pngBytes)
+
+            override suspend fun sharePngImage(
+                fileName: String,
+                pngBytes: ByteArray,
+                title: String,
+                caption: String,
+            ): ShareOutcome? = AndroidMediaHelper.sharePngImage(this@PlatterApp, fileName, pngBytes, title, caption)
+
             override suspend fun checkLatestUpdate(): ReleaseUpdate? =
                 AppUpdater.checkLatestRelease(
                     currentVersion = BuildConfig.VERSION_NAME,

@@ -590,7 +590,8 @@ half4 main(float2 fragCoord) {
     float3 rgb = pri * (g1 + corona * 0.75) + sec * (g2 + corona * 0.35) + hi * (g3 + caustic);
     float rawAlpha = (g1 * 0.48 + g2 * 0.44 + g3 * 0.40 + caustic * 0.44 + corona * 0.42);
     float baseScale = mix(0.84, 0.78, u_isDark);
-    float outAlpha = clamp(rawAlpha * baseScale * u_intensity, 0.0, 0.74);
+    float scaled = rawAlpha * baseScale * u_intensity;
+    float outAlpha = (scaled / (scaled + 0.85)) * 0.74;
     float weightSum = max(g1 + g2 + g3 + caustic + corona, 0.001);
     float3 normRgb = clamp(rgb / weightSum, 0.0, 1.0);
     return half4(clamp(normRgb * outAlpha, 0.0, 1.0), outAlpha);

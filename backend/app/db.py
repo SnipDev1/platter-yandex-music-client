@@ -45,9 +45,9 @@ class _SummaryCache:
     def __init__(self, ttl_sec: float = SUMMARY_CACHE_TTL_SEC, max_entries: int = SUMMARY_CACHE_MAX_ENTRIES) -> None:
         self.ttl_sec = ttl_sec
         self.max_entries = max_entries
-        self._entries: OrderedDict[tuple[int, int, str], tuple[float, StatsSummaryResponse]] = OrderedDict()
+        self._entries: OrderedDict[tuple[int, int, str, str], tuple[float, StatsSummaryResponse]] = OrderedDict()
 
-    def get(self, key: tuple[int, int, str]) -> StatsSummaryResponse | None:
+    def get(self, key: tuple[int, int, str, str]) -> StatsSummaryResponse | None:
         entry = self._entries.get(key)
         if entry is None:
             return None
@@ -58,7 +58,7 @@ class _SummaryCache:
         self._entries.move_to_end(key)
         return summary
 
-    def put(self, key: tuple[int, int, str], summary: StatsSummaryResponse) -> None:
+    def put(self, key: tuple[int, int, str, str], summary: StatsSummaryResponse) -> None:
         self._entries[key] = (time.monotonic() + self.ttl_sec, summary)
         self._entries.move_to_end(key)
         while len(self._entries) > self.max_entries:
@@ -539,7 +539,8 @@ async def insert_platter_events(
                         uid, play_id, track_id, album_id, played_at_ms, listened_ms, source, artists_json, cover_uri
                     )
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
-                    ON CONFLICT (uid, play_id) DO NOTHING
+                    ON CONFLICT (uid, play_id) DO UPDATE SET
+                        listened_ms = GREATEST(play_events.listened_ms, EXCLUDED.listened_ms)
                     """,
                     to_insert,
                 )
@@ -784,7 +785,8 @@ async def load_user_summary(
     tz_name: str | None = "UTC",
 ) -> StatsSummaryResponse:
     tz_key = (tz_name or "UTC").strip() or "UTC"
-    cache_key = (id(pool), uid, tz_key)
+    day_key = datetime.now(resolve_zone(tz_key)).date().isoformat()
+    cache_key = (id(pool), uid, tz_key, day_key)
     cached = _summary_cache.get(cache_key)
     if cached is not None:
         return cached

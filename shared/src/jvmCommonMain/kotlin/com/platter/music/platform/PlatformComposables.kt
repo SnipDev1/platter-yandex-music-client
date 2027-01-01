@@ -371,3 +371,5 @@ expect fun Modifier.desktopRightClick(onRightClick: () -> Unit): Modifier
 
 @Composable
 expect fun PlatformDisableSystemOverscroll(content: @Composable () -> Unit)
+
+expect fun ImageBitmap.encodeToPngBytes(): ByteArray?

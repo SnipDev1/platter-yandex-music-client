@@ -244,6 +244,9 @@ import com.platter.music.ui.collection.CollectionScreen
 import com.platter.music.ui.collection.LocalOpenAllAlbumsSheet
 import com.platter.music.ui.components.AddToPlaylistDialog
 import com.platter.music.ui.components.ArtistPickerMenuRequest
+import com.platter.music.ui.components.AllTopAlbumsSheet
+import com.platter.music.ui.components.AllTopArtistsSheet
+import com.platter.music.ui.components.AllTopTracksSheet
 import com.platter.music.ui.components.ArtistPickerOverlayHost
 import com.platter.music.ui.components.CrossedHeartIcon
 import com.platter.music.ui.components.FireworkBurstOverlay
@@ -253,6 +256,8 @@ import com.platter.music.ui.components.IncomingReactionState
 import com.platter.music.ui.components.IncomingReactionToastOverlay
 import com.platter.music.ui.components.LikedPink
 import com.platter.music.ui.components.LocalOpenArtistPickerMenu
+import com.platter.music.ui.components.LocalOpenTopStatsOverlay
+import com.platter.music.ui.components.TopStatsOverlayRequest
 import com.platter.music.ui.components.LivingLightAuroraBackground
 import com.platter.music.ui.components.PlatterLayeredOverlayHost
 import com.platter.music.ui.components.PlatterMotion
@@ -488,6 +493,7 @@ fun PlatterRoot(
     val discMenuFlipProgressState = remember { mutableFloatStateOf(0f) }
     var activeMenuRemoveAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var activeAllAlbumsRequest by remember { mutableStateOf<AllAlbumsSheetRequest?>(null) }
+    var activeTopStatsRequest by remember { mutableStateOf<TopStatsOverlayRequest?>(null) }
     var activeRepeatMenuRequest by remember { mutableStateOf<RepeatHoldMenuRequest?>(null) }
     var activeArtistPickerRequest by remember { mutableStateOf<ArtistPickerMenuRequest?>(null) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
@@ -995,6 +1001,7 @@ fun PlatterRoot(
         discMenuFlipProgressState.floatValue = 0f
         activeMenuRemoveAction = null
         activeAllAlbumsRequest = null
+        activeTopStatsRequest = null
         activeRepeatMenuRequest = null
         activeArtistPickerRequest = null
         statsTrack = null
@@ -1980,6 +1987,7 @@ fun PlatterRoot(
     val sharedVinylTextMeasurer = rememberTextMeasurer(cacheSize = 48)
 
     val openAllAlbumsSheet = remember { { req: AllAlbumsSheetRequest -> activeAllAlbumsRequest = req } }
+    val openTopStatsOverlay = remember { { req: TopStatsOverlayRequest -> activeTopStatsRequest = req } }
     val openRepeatHoldMenu = remember { { req: RepeatHoldMenuRequest -> activeRepeatMenuRequest = req } }
     val openArtistPickerMenu = remember { { req: ArtistPickerMenuRequest -> activeArtistPickerRequest = req } }
 
@@ -2054,6 +2062,12 @@ fun PlatterRoot(
         targetMood = resolvedTrackMood,
         isPlaying = playerState.isPlaying,
         rhythmProvider = rhythmProvider,
+        rootWidthPxProvider = { rootBoundsWidthRef.value },
+        rootHeightPxProvider = { rootBoundsHeightRef.value },
+        pageOffsetProvider = {
+            (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, (PlatterTab.entries.size - 1).toFloat())
+        },
         visibilityProvider = {
             val blocked = showSettings || showRecap || showHolidayRecap || activeRztTrack != null || openedCrate != null || openedArtistId != null || showSearch
             if (blocked) {
@@ -2087,9 +2101,7 @@ fun PlatterRoot(
             val curMid = if (phase.useTargetValues) coverSecondaryTarget else bgMidColorAnim.value
             lerpSwipeBgColor(curMid, frac, playerState.nextCoverSecondaryArgb, playerState.prevCoverSecondaryArgb)
         },
-        onFrameTick = {
-            if (discBackdropActiveRef[0]) discEffectFrameTick++
-        },
+        onFrameTick = { },
     )
 
     MaterialTheme(colorScheme = colorScheme) {
@@ -2110,6 +2122,7 @@ fun PlatterRoot(
             LocalPopularTrackIds provides popularTrackIds,
             LocalIsFckCensorTrack provides isFckCensorTrackChecker,
             LocalOpenAllAlbumsSheet provides openAllAlbumsSheet,
+            LocalOpenTopStatsOverlay provides openTopStatsOverlay,
             LocalOpenRepeatHoldMenu provides openRepeatHoldMenu,
             LocalOpenArtistPickerMenu provides openArtistPickerMenu,
         ) {
@@ -3893,10 +3906,11 @@ fun PlatterRoot(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
-                    if (settings.moodBackgroundEffectsEnabled && !holidayUiActive) {
-                        MoodBackdropLayer(modifier = Modifier.fillMaxSize())
-                    }
                 }
+            }
+
+            if (hasTrackBackdrop && settings.moodBackgroundEffectsEnabled && !holidayUiActive && !showRecap && !showHolidayRecap && !mainAreaOccluded) {
+                MoodBackdropLayer(modifier = Modifier.fillMaxSize())
             }
 
             PlatterHolidayAmbientLayers(
@@ -4241,6 +4255,40 @@ fun PlatterRoot(
                 onDismiss = { activeAllAlbumsRequest = null },
                 modifier = Modifier.zIndex(32f),
             )
+        }
+
+        activeTopStatsRequest?.let { req ->
+            Box(modifier = Modifier.fillMaxSize().zIndex(32f)) {
+                when (req) {
+                    TopStatsOverlayRequest.Artists -> AllTopArtistsSheet(
+                        snapshot = listeningStats,
+                        onOpenArtist = ::openArtist,
+                        onDismiss = { activeTopStatsRequest = null },
+                    )
+                    is TopStatsOverlayRequest.Tracks -> AllTopTracksSheet(
+                        snapshot = listeningStats,
+                        period = req.period,
+                        tracksById = req.tracksById,
+                        personalTopTrackIds = personalTopTrackIds,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        onPlayTrack = { tr, list -> playStatsTrackList(tr, list, strings.topTracksTitle) },
+                        onLongPressTrack = ::handleLongPressTrack,
+                        onDragTracksToQueueStart = handleDragTracksToQueueStart,
+                        onDragTracksToQueueMove = handleDragTracksToQueueMove,
+                        onDragTracksToQueueEnd = handleDragTracksToQueueEnd,
+                        onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
+                        onDismiss = { activeTopStatsRequest = null },
+                    )
+                    is TopStatsOverlayRequest.Albums -> AllTopAlbumsSheet(
+                        snapshot = listeningStats,
+                        period = req.period,
+                        tracksByAlbumId = req.tracksByAlbumId,
+                        savedAlbumsById = req.savedAlbumsById,
+                        onOpenAlbum = ::openAlbumById,
+                        onDismiss = { activeTopStatsRequest = null },
+                    )
+                }
+            }
         }
 
         PlatterRecapOverlaysHost(

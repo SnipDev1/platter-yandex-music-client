@@ -1,6 +1,7 @@
 package com.platter.music.ui.player
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -8,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -34,6 +36,10 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
@@ -43,6 +49,7 @@ import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformMoodBackdropCanvas
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
@@ -53,7 +60,7 @@ import kotlin.math.sin
  * Ultra-light premultiplied-alpha atmospheric overlay shader for the 10 track moods.
  * - Uses overflow-safe Dave Hoskins hash21 (Adreno/Mali fp16 safe) + bilinear vnoise.
  * - Evaluates noise strictly inside the active uniform branch.
- * - Includes anti-banding dither so 8-bit dark OLED gradients stay silky smooth at 0.22x.
+ * - Includes anti-banding dither so 8-bit dark OLED gradients stay silky smooth at 0.34x.
  * - Designed for exact convex BlendMode.Plus crossfading across a 3-slot fade pool.
  */
 const val MOOD_OVERLAY_AGSL_SHADER: String = """
@@ -69,6 +76,13 @@ const val MOOD_OVERLAY_AGSL_SHADER: String = """
     uniform float3 u_hi;
 
     float sq(float x) { return x * x; }
+    float softCap(float x, float cap) {
+        float p = max(x, 0.0);
+        return p * cap / sqrt(p * p + cap * cap);
+    }
+    float edgeFadeX(float u, float pad) {
+        return smoothstep(0.0, pad, u) * (1.0 - smoothstep(1.0 - pad, 1.0, u));
+    }
     float hash21(float2 p) {
         float3 p3 = fract(float3(p.xyx) * 0.1031);
         p3 += dot(p3, p3.yzx + 33.33);
@@ -141,22 +155,24 @@ const val MOOD_OVERLAY_AGSL_SHADER: String = """
             col += u_hi * (0.18 * (b1 + b2) * exp(-sq(uv.y - 0.42) * 4.2) * (0.55 + 0.45 * u_highP));
             a = clamp((b1 + b2) * haze * 0.42 * pulse + b3 * 0.20, 0.0, 0.64);
         } else if (u_mode < 3.5) {
-            // 04 Heavy Bass & Rage: billowing pyroclastic smoke rising cleanly (no vertical grid stripes!)
+            // 04 Heavy Bass & Rage: billowing pyroclastic smoke rising cleanly with soft edge feathering
+            float ex = 0.28 + 0.72 * edgeFadeX(uv.x, 0.20);
+            float coreEx = edgeFadeX(uv.x, 0.22);
             float2 sUv = float2(uv.x * 3.2 + sin(uv.y * 4.4 + t * 0.36) * 0.18, uv.y * 2.8 + t * 0.28);
             float smoke = vfbm2(sUv);
             float billow = smoothstep(0.28, 0.86, smoke);
-            float fireBed = smoothstep(0.36, 1.02, uv.y);
-            fireBed *= fireBed;
+            float fireBed = smoothstep(0.32, 1.02, uv.y);
+            fireBed *= fireBed * ex;
             float2 fp = (uv - float2(0.50, 1.02)) * float2(0.85, 1.5);
-            float coreHot = exp(-dot(fp, fp) * 3.9);
-            float beat = 0.78 + 0.46 * u_bassP;
+            float coreHot = exp(-dot(fp, fp) * 3.9) * coreEx;
+            float beat = 0.78 + 0.42 * u_bassP;
             float3 fiPri = mix(u_pri, float3(0.94, 0.26, 0.16), 0.36);
             float3 fiSec = mix(u_sec, float3(0.98, 0.45, 0.10), 0.35);
-            float rimSmoke = smoothstep(0.52, 0.86, smoke) * smoothstep(0.14, 0.94, uv.y);
-            col += fiPri * (0.54 * fireBed * (0.48 + 0.52 * (1.0 - billow * 0.48)) + 0.20 * rimSmoke) * beat;
+            float rimSmoke = smoothstep(0.50, 0.86, smoke) * smoothstep(0.18, 0.92, uv.y) * ex;
+            col += fiPri * (0.52 * fireBed * (0.48 + 0.52 * (1.0 - billow * 0.48)) + 0.20 * rimSmoke) * beat;
             col += fiSec * (0.42 * coreHot * (0.68 + 0.32 * smoke)) * beat;
-            col += u_hi * 0.20 * coreHot * coreHot * beat;
-            a = clamp((0.44 * fireBed + 0.26 * rimSmoke + 0.16 * coreHot) * (0.84 + 0.20 * u_bassP), 0.0, 0.66);
+            col += u_hi * 0.18 * coreHot * coreHot * beat;
+            a = softCap((0.42 * fireBed + 0.24 * rimSmoke + 0.18 * coreHot) * (0.84 + 0.20 * u_bassP), 0.64);
         } else if (u_mode < 4.5) {
             // 05 Cosmic Ambient: sweeping diagonal nebula with bright ion core & carved dust lane
             float2 rUv = float2(uv.x * 0.86 - uv.y * 0.50, uv.x * 0.50 + uv.y * 0.86);
@@ -196,55 +212,60 @@ const val MOOD_OVERLAY_AGSL_SHADER: String = """
             a = clamp(0.28 * duskBand + 0.16 * mist + 0.10 * topGlow, 0.0, 0.46);
         } else if (u_mode < 7.5) {
             // 08 Stormy Drama: sculpted cumulonimbus cloud banks + smooth sheet-lightning glow
+            float ex = 0.35 + 0.65 * edgeFadeX(uv.x, 0.16);
             float cLo = vfbm2(float2(uv.x * 3.0 + sin(uv.y * 3.6 + t * 0.08) * 0.22 + t * 0.065, uv.y * 2.4 + 0.5));
-            float ridge = smoothstep(0.32, 0.86, cLo);
-            float crevice = 1.0 - smoothstep(0.24, 0.62, cLo);
+            float ridge = smoothstep(0.30, 0.86, cLo) * ex;
+            float crevice = (1.0 - smoothstep(0.24, 0.62, cLo)) * ex;
             float flash = clamp(u_highP, 0.0, 1.0);
             float sCore = exp(-dot(uv - float2(0.68, 0.25), uv - float2(0.68, 0.25)) * 4.5);
             float sWide = exp(-dot(uv - float2(0.66, 0.30), uv - float2(0.66, 0.30)) * 1.4);
-            col += u_pri * (0.26 * ridge * (1.0 - uv.y * 0.45) + 0.46 * sWide * crevice * flash);
+            col += u_pri * (0.26 * ridge * (1.0 - uv.y * 0.45) + 0.44 * sWide * crevice * flash);
             col += u_sec * (0.15 * (1.0 - ridge) * exp(-dC2 * 1.8));
-            col += u_hi * (0.50 * sCore * flash * (0.5 + 0.5 * crevice));
-            a = clamp(0.26 * ridge + 0.44 * sWide * flash + 0.12 * crevice, 0.0, 0.66);
+            col += u_hi * (0.48 * sCore * flash * (0.5 + 0.5 * crevice));
+            a = softCap(0.26 * ridge + 0.42 * sWide * flash + 0.12 * crevice, 0.64);
         } else if (u_mode < 8.5) {
-            // 09 Cozy Hearth: warm golden firepool + curling wood-smoke wisps (no vertical grid stripes!)
+            // 09 Cozy Hearth: warm golden firepool + curling wood-smoke wisps with soft edge roll-off
+            float ex = edgeFadeX(uv.x, 0.20);
             float2 fp = (uv - float2(0.50, 0.96)) * float2(0.90, 1.38);
-            float pool = exp(-dot(fp, fp) * 3.6);
+            float pool = exp(-dot(fp, fp) * 3.6) * (0.30 + 0.70 * ex);
             float2 sUv = float2(uv.x * 3.0 + sin(uv.y * 3.8 + t * 0.24) * 0.15, uv.y * 2.6 + t * 0.18);
             float smoke = vfbm2(sUv);
-            float wisp = smoothstep(0.42, 0.86, smoke) * smoothstep(0.14, 0.88, uv.y);
+            float wisp = smoothstep(0.42, 0.86, smoke) * smoothstep(0.18, 0.88, uv.y) * ex;
             float flicker = 0.90 + 0.10 * sin(t * 2.4) * cos(t * 1.4) + 0.12 * u_bassP;
             float3 wPri = mix(u_pri, float3(0.96, 0.62, 0.10), 0.40);
             float3 wSec = mix(u_sec, float3(0.92, 0.38, 0.06), 0.38);
-            col += wPri * (0.46 * pool * (0.72 + 0.28 * smoke) + 0.16 * wisp * exp(-sq(uv.x - 0.50) * 2.8)) * flicker;
+            col += wPri * (0.44 * pool * (0.72 + 0.28 * smoke) + 0.16 * wisp * exp(-sq(uv.x - 0.50) * 2.8)) * flicker;
             col += wSec * (0.34 * pool * sqrt(max(pool, 0.0))) * flicker;
-            col += u_hi * (0.28 * exp(-dot((uv - float2(0.50, 1.02)) * float2(1.2, 2.1), (uv - float2(0.50, 1.02)) * float2(1.2, 2.1)) * 5.8)) * flicker;
-            a = clamp((0.46 * pool + 0.18 * wisp) * flicker, 0.0, 0.62);
+            col += u_hi * (0.26 * ex * exp(-dot((uv - float2(0.50, 1.02)) * float2(1.2, 2.1), (uv - float2(0.50, 1.02)) * float2(1.2, 2.1)) * 5.8)) * flicker;
+            a = softCap((0.44 * pool + 0.18 * wisp) * flicker, 0.60);
         } else {
-            // 10 Mystic Aurora Fog: folded vertical emission curtains + shimmering lake mirror reflection
+            // 10 Mystic Aurora Fog: folded vertical emission curtains + shimmering lake reflection, feathered edges
+            float ex = edgeFadeX(uv.x, 0.16);
+            float topF = smoothstep(0.0, 0.14, uv.y);
             float foldX = uv.x * 3.6 + vnoise(float2(uv.x * 2.4 + t * 0.07, 0.5)) * 1.15;
             float bandY = 0.36 + 0.10 * sin(foldX * 1.4 + 0.6 + t * 0.12) + 0.05 * cos(foldX * 2.7 - t * 0.09);
             float dy = uv.y - bandY;
-            float lowerSharp = smoothstep(-0.36, 0.015, dy) * exp(-max(dy, 0.0) * 14.0) * (1.0 - smoothstep(0.01, 0.16, dy));
+            float lowerSharp = smoothstep(-0.36, 0.015, dy) * exp(-max(dy, 0.0) * 14.0) * (1.0 - smoothstep(0.01, 0.18, dy));
             float ray = sq(vnoise(float2(uv.x * 20.0 + t * 0.22, uv.y * 1.1)));
-            float curtain = lowerSharp * (0.44 + 0.56 * ray);
+            float curtain = lowerSharp * (0.44 + 0.56 * ray) * ex * topF;
             float alt = clamp(-dy / 0.32, 0.0, 1.0);
             float3 auBase = mix(u_pri, float3(0.16, 0.92, 0.68), 0.32);
             float3 auTop = mix(u_sec, float3(0.65, 0.54, 0.98), 0.28);
             float3 auCol = mix(auBase, auTop, smoothstep(0.28, 0.90, alt));
             col += auCol * (curtain * (0.82 + 0.24 * u_energy));
-            col += u_hi * curtain * (1.0 - smoothstep(0.0, 0.18, abs(dy))) * 0.26;
-            float lake = smoothstep(0.66, 1.0, uv.y);
+            col += u_hi * curtain * (1.0 - smoothstep(0.0, 0.18, abs(dy))) * 0.24;
+            float lake = smoothstep(0.64, 1.0, uv.y) * ex;
             float shimmer = 0.65 + 0.35 * sin(uv.y * 46.0 - t * 1.6);
             float refl = exp(-sq((uv.x - 0.50 + 0.12 * sin(uv.x * 7.0 + t * 0.30)) * 2.0)) * shimmer;
-            col += mix(auBase, auTop, uv.x) * lake * refl * 0.34;
-            a = clamp(curtain * 0.74 + lake * refl * 0.34, 0.0, 0.68);
+            col += mix(auBase, auTop, uv.x) * lake * refl * 0.32;
+            a = softCap(curtain * 0.72 + lake * refl * 0.32, 0.66);
         }
 
-        // Subtle anti-banding dither on dark 8-bit OLED surfaces
+        // Subtle anti-banding dither + soft highlight roll-off on dark 8-bit OLED surfaces
         float dither = (hash21(fc) - 0.5) * 0.012;
-        float effA = clamp(a * u_alpha + dither * u_alpha, 0.0, 0.74);
-        return half4(clamp(col * effA, 0.0, 1.0), effA);
+        float effA = softCap(a * u_alpha + dither * u_alpha, 0.74);
+        float3 sc = max(col * effA, float3(0.0));
+        return half4(sc / (float3(1.0) + sc * 0.22), effA);
     }
 """
 
@@ -254,6 +275,7 @@ internal class MoodSpriteAtlas(
     val petal: ImageBitmap,
     val rainDrop: ImageBitmap,
     val rainBead: ImageBitmap,
+    val rainStreak: ImageBitmap,
 )
 
 private fun buildMoodSpriteAtlas(): MoodSpriteAtlas = MoodSpriteAtlas(
@@ -261,7 +283,8 @@ private fun buildMoodSpriteAtlas(): MoodSpriteAtlas = MoodSpriteAtlas(
     bokeh = bakeLensBokehBitmap(64),
     petal = bakePetalBitmap(64),
     rainDrop = bakeRainDropBitmap(64, 96),
-    rainBead = bakeRainBeadBitmap(28),
+    rainBead = bakeRainBeadBitmap(32),
+    rainStreak = bakeFeatheredStreakBitmap(16, 96),
 )
 
 private fun bakeGlowBitmap(sizePx: Int): ImageBitmap {
@@ -347,56 +370,87 @@ private fun bakeRainDropBitmap(wPx: Int, hPx: Int): ImageBitmap {
     val c = ComposeCanvas(bmp)
     val w = wPx.toFloat()
     val h = hPx.toFloat()
+    // Generous margin around the glass droplet prevents edge clipping when rotated/scaled.
     val drop = Path().apply {
-        moveTo(w * 0.50f, h * 0.08f)
-        cubicTo(w * 0.34f, h * 0.34f, w * 0.14f, h * 0.58f, w * 0.20f, h * 0.76f)
-        cubicTo(w * 0.26f, h * 0.93f, w * 0.74f, h * 0.93f, w * 0.80f, h * 0.76f)
-        cubicTo(w * 0.86f, h * 0.58f, w * 0.66f, h * 0.34f, w * 0.50f, h * 0.08f)
+        moveTo(w * 0.50f, h * 0.16f)
+        cubicTo(w * 0.38f, h * 0.38f, w * 0.24f, h * 0.58f, w * 0.28f, h * 0.72f)
+        cubicTo(w * 0.32f, h * 0.85f, w * 0.68f, h * 0.85f, w * 0.72f, h * 0.72f)
+        cubicTo(w * 0.76f, h * 0.58f, w * 0.62f, h * 0.38f, w * 0.50f, h * 0.16f)
         close()
     }
-    val body = Paint().apply {
+    // Soft ambient halo outside the droplet instead of a harsh dark outline.
+    val halo = Paint().apply {
         isAntiAlias = true
         shader = androidx.compose.ui.graphics.RadialGradientShader(
-            center = Offset(w * 0.44f, h * 0.60f),
-            radius = w * 0.48f,
-            colors = listOf(Color(0x18FFFFFF), Color(0x28DCEEFF), Color(0x4C0A1525), Color(0x70060C16)),
-            colorStops = listOf(0f, 0.52f, 0.84f, 1f),
+            center = Offset(w * 0.50f, h * 0.62f),
+            radius = w * 0.44f,
+            colors = listOf(Color(0x28E2F2FF), Color(0x10BBDFFF), Color.Transparent),
+            colorStops = listOf(0f, 0.55f, 1f),
+        )
+    }
+    c.drawCircle(Offset(w * 0.50f, h * 0.62f), w * 0.44f, halo)
+    // Translucent water lens interior (no opaque dark border).
+    val body = Paint().apply {
+        isAntiAlias = true
+        shader = androidx.compose.ui.graphics.LinearGradientShader(
+            from = Offset(w * 0.50f, h * 0.16f),
+            to = Offset(w * 0.50f, h * 0.85f),
+            colors = listOf(
+                Color(0x00DCEEFF),
+                Color(0x24DCEEFF),
+                Color(0x36CBE6FF),
+                Color(0x52EAF5FF),
+            ),
+            colorStops = listOf(0f, 0.35f, 0.72f, 1f),
         )
     }
     c.drawPath(drop, body)
+    // Soft internal bottom refraction kept comfortably inside the contour (zero clip seam).
     val caustic = Paint().apply {
         isAntiAlias = true
         shader = androidx.compose.ui.graphics.RadialGradientShader(
-            center = Offset(w * 0.52f, h * 0.81f),
-            radius = w * 0.26f,
-            colors = listOf(Color(0xD8E8F4FF), Color(0x60A6D2FF), Color.Transparent),
+            center = Offset(w * 0.51f, h * 0.73f),
+            radius = w * 0.17f,
+            colors = listOf(Color(0xCCFFFFFF), Color(0x58B4DCFF), Color.Transparent),
             colorStops = listOf(0f, 0.52f, 1f),
         )
     }
-    c.save()
-    c.clipPath(drop)
-    c.drawCircle(Offset(w * 0.52f, h * 0.81f), w * 0.26f, caustic)
-    c.restore()
+    c.drawCircle(Offset(w * 0.51f, h * 0.73f), w * 0.17f, caustic)
+    // Delicate translucent Fresnel rim gradient (brighter on the rounded lower belly, fading up).
     val rim = Paint().apply {
         isAntiAlias = true
         style = PaintingStyle.Stroke
-        strokeWidth = w * 0.032f
-        color = Color(0x70D8EEFF)
+        strokeWidth = w * 0.022f
+        shader = androidx.compose.ui.graphics.LinearGradientShader(
+            from = Offset(w * 0.50f, h * 0.16f),
+            to = Offset(w * 0.50f, h * 0.85f),
+            colors = listOf(Color(0x00FFFFFF), Color(0x38D8EEFF), Color(0x66EAF5FF)),
+            colorStops = listOf(0f, 0.45f, 1f),
+        )
     }
     c.drawPath(drop, rim)
-    val spec = Paint().apply {
+    // Soft curved specular glint via radial falloff strokes.
+    val specGlow = Paint().apply {
         isAntiAlias = true
         style = PaintingStyle.Stroke
-        strokeWidth = w * 0.068f
+        strokeWidth = w * 0.080f
         strokeCap = StrokeCap.Round
-        color = Color(0xEAFFFFFF)
+        color = Color(0x46FFFFFF)
+    }
+    val specCore = Paint().apply {
+        isAntiAlias = true
+        style = PaintingStyle.Stroke
+        strokeWidth = w * 0.036f
+        strokeCap = StrokeCap.Round
+        color = Color(0xDCFFFFFF)
     }
     val specPath = Path().apply {
-        moveTo(w * 0.34f, h * 0.56f)
-        quadraticTo(w * 0.28f, h * 0.65f, w * 0.31f, h * 0.72f)
+        moveTo(w * 0.39f, h * 0.55f)
+        quadraticTo(w * 0.35f, h * 0.63f, w * 0.38f, h * 0.70f)
     }
-    c.drawPath(specPath, spec)
-    c.drawCircle(Offset(w * 0.38f, h * 0.48f), w * 0.042f, Paint().apply { isAntiAlias = true; color = Color.White })
+    c.drawPath(specPath, specGlow)
+    c.drawPath(specPath, specCore)
+    c.drawCircle(Offset(w * 0.42f, h * 0.48f), w * 0.032f, Paint().apply { isAntiAlias = true; color = Color(0xDCFFFFFF) })
     return bmp
 }
 
@@ -407,14 +461,66 @@ private fun bakeRainBeadBitmap(sizePx: Int): ImageBitmap {
     val body = Paint().apply {
         isAntiAlias = true
         shader = androidx.compose.ui.graphics.RadialGradientShader(
-            center = Offset(r * 0.9f, r * 0.9f),
-            radius = r * 0.85f,
-            colors = listOf(Color(0x55DCEEFF), Color(0x38101C2C), Color(0x72A6D2FF), Color.Transparent),
-            colorStops = listOf(0f, 0.55f, 0.85f, 1f),
+            center = Offset(r, r),
+            radius = r * 0.90f,
+            colors = listOf(Color(0x38EBF5FF), Color(0x44CBE6FF), Color(0x28A8D4FF), Color.Transparent),
+            colorStops = listOf(0f, 0.48f, 0.74f, 1f),
         )
     }
-    c.drawCircle(Offset(r, r), r * 0.85f, body)
-    c.drawCircle(Offset(r * 0.72f, r * 0.68f), r * 0.20f, Paint().apply { isAntiAlias = true; color = Color(0xE8FFFFFF) })
+    c.drawCircle(Offset(r, r), r * 0.90f, body)
+    val spec = Paint().apply {
+        isAntiAlias = true
+        shader = androidx.compose.ui.graphics.RadialGradientShader(
+            center = Offset(r * 0.76f, r * 0.72f),
+            radius = r * 0.30f,
+            colors = listOf(Color(0xE8FFFFFF), Color.Transparent),
+            colorStops = listOf(0f, 1f),
+        )
+    }
+    c.drawCircle(Offset(r * 0.76f, r * 0.72f), r * 0.30f, spec)
+    return bmp
+}
+
+private fun bakeFeatheredStreakBitmap(wPx: Int, hPx: Int): ImageBitmap {
+    val bmp = ImageBitmap(wPx, hPx, ImageBitmapConfig.Argb8888)
+    val c = ComposeCanvas(bmp)
+    val w = wPx.toFloat()
+    val h = hPx.toFloat()
+    // Vertical tapered rain/ember streak that fades smoothly to transparent at all 4 borders.
+    val horiz = Paint().apply {
+        isAntiAlias = true
+        shader = androidx.compose.ui.graphics.LinearGradientShader(
+            from = Offset(w * 0.5f, 0f),
+            to = Offset(w * 0.5f, h),
+            colors = listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.68f),
+                Color.White.copy(alpha = 0.96f),
+                Color.Transparent,
+            ),
+            colorStops = listOf(0f, 0.30f, 0.68f, 0.88f, 1f),
+        )
+    }
+    c.save()
+    c.translate(w * 0.5f, h * 0.5f)
+    c.scale(w * 0.36f, h * 0.46f)
+    c.drawCircle(Offset.Zero, 1f, horiz)
+    c.restore()
+    val core = Paint().apply {
+        isAntiAlias = true
+        shader = androidx.compose.ui.graphics.LinearGradientShader(
+            from = Offset(w * 0.5f, h * 0.14f),
+            to = Offset(w * 0.5f, h * 0.94f),
+            colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.55f), Color.White, Color.Transparent),
+            colorStops = listOf(0f, 0.56f, 0.86f, 1f),
+        )
+    }
+    c.save()
+    c.translate(w * 0.5f, h * 0.54f)
+    c.scale(w * 0.14f, h * 0.40f)
+    c.drawCircle(Offset.Zero, 1f, core)
+    c.restore()
     return bmp
 }
 
@@ -691,6 +797,7 @@ internal class CachedTintFilters {
     var sporeBFilter: ColorFilter = ColorFilter.tint(Color(0xFFA78BFA), BlendMode.Modulate)
     var orangeFilter: ColorFilter = ColorFilter.tint(Color(0xFFF97316), BlendMode.Modulate)
     var rainTintFilter: ColorFilter = ColorFilter.tint(Color(0xFFDCEEFF), BlendMode.Modulate)
+    val ashFilter: ColorFilter = ColorFilter.tint(Color(0xFF1F0E0E), BlendMode.Modulate)
     var bokehFilters: Array<ColorFilter> = arrayOf(hiFilter, priFilter, secFilter, orangeFilter)
 
     private fun quant(c: Color): Int =
@@ -746,6 +853,9 @@ class MoodEffectsState internal constructor(
     internal val highPulse: () -> Float,
     internal val visibilityAlpha: () -> Float,
     internal val frameTick: () -> Int,
+    internal val rootWidthPxProvider: () -> Float,
+    internal val rootHeightPxProvider: () -> Float,
+    internal val pageOffsetProvider: () -> Float,
     internal val sprites: MoodSpriteAtlas,
     internal val tints: CachedTintFilters,
     internal val scratchPath: Path,
@@ -764,6 +874,9 @@ fun rememberMoodEffectsState(
     visibilityProvider: () -> Float,
     primaryColorProvider: () -> Color,
     secondaryColorProvider: () -> Color,
+    rootWidthPxProvider: () -> Float = { 0f },
+    rootHeightPxProvider: () -> Float = { 0f },
+    pageOffsetProvider: () -> Float = { 0f },
     onFrameTick: () -> Unit = {},
 ): MoodEffectsState {
     val animationsActive = LocalPlatterAnimationsActive.current
@@ -772,6 +885,9 @@ fun rememberMoodEffectsState(
     val latestVisibility by rememberUpdatedState(visibilityProvider)
     val latestPri by rememberUpdatedState(primaryColorProvider)
     val latestSec by rememberUpdatedState(secondaryColorProvider)
+    val latestRootW by rememberUpdatedState(rootWidthPxProvider)
+    val latestRootH by rememberUpdatedState(rootHeightPxProvider)
+    val latestPageOffset by rememberUpdatedState(pageOffsetProvider)
     val latestOnTick by rememberUpdatedState(onFrameTick)
 
     val sprites = remember { buildMoodSpriteAtlas() }
@@ -797,10 +913,14 @@ fun rememberMoodEffectsState(
         }
         var lastNanos = 0L
         var lastBackdropNotify = 0L
+        var lastStepNanos = 0L
         while (true) {
             withFrameNanos { now ->
+                val minInterval = if (latestIsPlaying) 12_000_000L else 16_000_000L
+                if (lastStepNanos != 0L && (now - lastStepNanos) < minInterval) return@withFrameNanos
                 val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
+                lastStepNanos = now
                 val targetVis = latestVisibility().coerceIn(0f, 1f)
                 visRef[0] += (targetVis - visRef[0]) * (1f - exp(-7.5f * dt))
                 if (visRef[0] <= 0.01f && targetVis <= 0.01f) return@withFrameNanos
@@ -835,6 +955,9 @@ fun rememberMoodEffectsState(
             highPulse = { highRef[0] },
             visibilityAlpha = { visRef[0] },
             frameTick = { frameTick },
+            rootWidthPxProvider = { latestRootW() },
+            rootHeightPxProvider = { latestRootH() },
+            pageOffsetProvider = { latestPageOffset() },
             sprites = sprites,
             tints = tints,
             scratchPath = scratchPath,
@@ -888,27 +1011,53 @@ fun MoodBackdropLayer(modifier: Modifier = Modifier) {
 @Composable
 fun MoodForegroundSlot(
     zIndex: Float = 9.5f,
+    ownerPage: Int = -1,
     modifier: Modifier = Modifier,
 ) {
     val state = LocalMoodEffectsState.current ?: return
     if (!state.active) return
-    Canvas(modifier = modifier.fillMaxSize().zIndex(zIndex)) {
-        @Suppress("UNUSED_VARIABLE")
-        val tick = state.frameTick()
-        val vis = state.visibilityAlpha()
-        if (vis <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
-        val t = state.timeSec()
-        val pri = state.primaryColor()
-        val sec = state.secondaryColor()
-        val hi = lerp(pri, Color.White, 0.72f)
-        state.tints.sync(pri, sec, hi)
-        val pool = state.pool
-        val highP = state.highPulse()
-        for (i in 0 until MoodCrossfadePool.MAX_SLOTS) {
-            val m = pool.moods[i] ?: continue
-            val w = pool.normWeights[i]
-            if (w <= 0.005f) continue
-            drawMoodParticles(m, pool.sims[i], foreground = true, t = t, alpha = vis * w, sprites = state.sprites, tints = state.tints, scratchPath = state.scratchPath, pri = pri, hi = hi, highP = highP)
+    // Match HolidaySnowDepthSlot root-coordinate placement so over-disc particles share full-screen
+    // coordinates and never clip to deckSize or scale down when drawn over the spinning vinyl.
+    var slotPosInRoot by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier = modifier
+            .zIndex(zIndex)
+            .onGloballyPositioned { coords ->
+                val p = coords.positionInRoot()
+                if (slotPosInRoot != p) {
+                    slotPosInRoot = p
+                }
+            }
+            .layout { measurable, constraints ->
+                val rw = state.rootWidthPxProvider().roundToInt().takeIf { it > 1 } ?: constraints.maxWidth.coerceAtLeast(1)
+                val rh = state.rootHeightPxProvider().roundToInt().takeIf { it > 1 } ?: constraints.maxHeight.coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints.fixed(rw, rh))
+                layout(0, 0) {
+                    val pos = slotPosInRoot
+                    placeable.place(-pos.x.roundToInt(), -pos.y.roundToInt())
+                }
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val pageOffset = state.pageOffsetProvider()
+            if (ownerPage >= 0 && abs(pageOffset - ownerPage) >= 0.999f) return@Canvas
+            @Suppress("UNUSED_VARIABLE")
+            val tick = state.frameTick()
+            val vis = state.visibilityAlpha()
+            if (vis <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
+            val t = state.timeSec()
+            val pri = state.primaryColor()
+            val sec = state.secondaryColor()
+            val hi = lerp(pri, Color.White, 0.72f)
+            state.tints.sync(pri, sec, hi)
+            val pool = state.pool
+            val highP = state.highPulse()
+            for (i in 0 until MoodCrossfadePool.MAX_SLOTS) {
+                val m = pool.moods[i] ?: continue
+                val w = pool.normWeights[i]
+                if (w <= 0.005f) continue
+                drawMoodParticles(m, pool.sims[i], foreground = true, t = t, alpha = vis * w, sprites = state.sprites, tints = state.tints, scratchPath = state.scratchPath, pri = pri, hi = hi, highP = highP)
+            }
         }
     }
 }
@@ -1022,6 +1171,43 @@ private fun DrawScope.drawFractalBolt(
     drawPath(scratchPath, Color.White.copy(alpha = 0.92f * alpha), style = BOLT_CORE_STROKE)
 }
 
+private fun viewportEdgeFade(yNorm: Float): Float =
+    ((yNorm + 0.08f) / 0.16f).coerceIn(0f, 1f) * ((1.08f - yNorm) / 0.16f).coerceIn(0f, 1f)
+
+private fun DrawScope.drawFeatheredStreak(
+    bmp: ImageBitmap,
+    x0: Float,
+    y0: Float,
+    dx: Float,
+    dy: Float,
+    widthPx: Float,
+    filter: ColorFilter,
+    alpha: Float,
+) {
+    if (alpha <= 0.005f) return
+    val len = hypot(dx, dy)
+    if (len <= 1f) return
+    val cx = x0 + dx * 0.5f
+    val cy = y0 + dy * 0.5f
+    val wInt = widthPx.roundToInt().coerceAtLeast(2)
+    val hInt = len.roundToInt().coerceAtLeast(4)
+    val deg = (atan2(-dx, dy) * (180.0 / PI)).toFloat()
+    translate(left = cx, top = cy) {
+        rotate(degrees = deg, pivot = Offset.Zero) {
+            translate(left = -wInt * 0.5f, top = -hInt * 0.5f) {
+                drawImage(
+                    image = bmp,
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(wInt, hInt),
+                    alpha = alpha.coerceIn(0f, 1f),
+                    colorFilter = filter,
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+        }
+    }
+}
+
 internal fun DrawScope.drawMoodParticles(
     mood: TrackMood,
     sim: MoodParticleSimulation,
@@ -1051,43 +1237,46 @@ internal fun DrawScope.drawMoodParticles(
                 val x = sim.x[i] * w
                 val y = sim.y[i] * h
                 val edge = if (foreground) discEdgeAttenuation(x, y, w, h) else 1f
-                val len = (20f + 54f * d) * hScale
+                val len = (28f + 64f * d) * hScale
                 val dx = -len * 0.16f
-                val baseA = (0.09f + 0.22f * d) * (if (foreground) 0.40f * edge else 0.92f) * alpha
-                val sw = 0.6f + 1.2f * d
-                drawLine(hi.copy(alpha = baseA * 0.42f), Offset(x, y), Offset(x + dx * 0.62f, y + len * 0.62f), strokeWidth = sw * 0.72f, cap = StrokeCap.Round)
-                drawLine(hi.copy(alpha = baseA), Offset(x + dx * 0.56f, y + len * 0.56f), Offset(x + dx, y + len), strokeWidth = sw, cap = StrokeCap.Round)
+                val yFade = viewportEdgeFade(sim.y[i])
+                val baseA = (0.14f + 0.28f * d) * (if (foreground) 0.52f * edge else 0.96f) * yFade * alpha
+                val sw = (2.6f + 3.4f * d) * hScale
+                drawFeatheredStreak(sprites.rainStreak, x, y, dx, len, sw, tints.rainTintFilter, baseA)
             }
             if (!foreground) {
                 for (i in 0 until sim.dropCount) {
-                    val dwF = (14f * sim.dropScale[i] * hScale).coerceAtLeast(6f)
-                    val dhF = (dwF * 1.48f).coerceAtLeast(9f)
+                    val dwF = (18f * sim.dropScale[i] * hScale).coerceAtLeast(8f)
+                    val dhF = (dwF * 1.50f).coerceAtLeast(12f)
                     val dw = dwF.roundToInt()
                     val dh = dhF.roundToInt()
                     val dxF = sim.dropX[i] * w
                     val dyF = sim.dropY[i] * h
-                    val edgeFade = ((sim.dropY[i] + 0.08f) / 0.16f).coerceIn(0f, 1f) * ((1.08f - sim.dropY[i]) / 0.16f).coerceIn(0f, 1f)
-                    val da = (0.76f * edgeFade * alpha).coerceIn(0f, 1f)
+                    val edgeFade = viewportEdgeFade(sim.dropY[i])
+                    val da = (0.82f * edgeFade * alpha).coerceIn(0f, 1f)
                     if (da <= 0.02f) continue
 
-                    // 3-segment gently meandering, fading wet rivulet trail (no hard top cut!)
-                    val trailH = 62f * sim.dropScale[i] * hScale
-                    val tw = maxOf(1.1f, dwF * 0.13f)
+                    // Smooth feathered vertical rivulet trail tapering seamlessly into the glass droplet.
+                    val trailH = 66f * sim.dropScale[i] * hScale
                     val ph = sim.dropPhase[i]
-                    val sx0 = dxF + sin(ph) * 2.2f
-                    val sx1 = dxF + sin(ph + 1.1f) * 3.0f
-                    val sx2 = dxF + sin(ph + 2.2f) * 1.8f
-                    drawLine(hi.copy(alpha = 0.05f * da), Offset(sx0, dyF - trailH), Offset(sx1, dyF - trailH * 0.62f), strokeWidth = tw * 0.65f, cap = StrokeCap.Round)
-                    drawLine(hi.copy(alpha = 0.11f * da), Offset(sx1, dyF - trailH * 0.62f), Offset(sx2, dyF - trailH * 0.28f), strokeWidth = tw * 0.85f, cap = StrokeCap.Round)
-                    drawLine(hi.copy(alpha = 0.18f * da), Offset(sx2, dyF - trailH * 0.28f), Offset(dxF, dyF + dhF * 0.20f), strokeWidth = tw, cap = StrokeCap.Round)
+                    val sway = sin(ph) * 2.4f
+                    drawFeatheredStreak(
+                        sprites.rainStreak,
+                        dxF + sway,
+                        dyF - trailH * 0.86f,
+                        -sway,
+                        trailH,
+                        maxOf(3.0f, dwF * 0.24f),
+                        tints.rainTintFilter,
+                        da * 0.34f,
+                    )
 
                     for (b in 1..3) {
-                        val bRad = maxOf(1.5f, dwF * (0.14f - b * 0.02f))
-                        val by = dyF - trailH * (b * 0.28f)
-                        val bx = dxF + sin(ph + b * 2.1f) * 2.4f
-                        drawSpriteAt(sprites.rainBead, bx, by, bRad, tints.rainTintFilter, da * (0.72f - b * 0.15f))
+                        val bRad = maxOf(1.8f, dwF * (0.14f - b * 0.022f))
+                        val by = dyF - trailH * (b * 0.26f)
+                        val bx = dxF + sin(ph + b * 2.1f) * 2.0f
+                        drawSpriteAt(sprites.rainBead, bx, by, bRad, tints.rainTintFilter, da * (0.64f - b * 0.14f))
                     }
-                    // Sub-pixel floating-point teardrop placement (zero 1px micro-stutter!)
                     translate(left = dxF - dwF * 0.5f, top = dyF - dhF * 0.5f) {
                         drawImage(sprites.rainDrop, IntOffset.Zero, IntSize(dw, dh), alpha = da, colorFilter = tints.rainTintFilter, filterQuality = FilterQuality.Medium)
                     }
@@ -1128,7 +1317,6 @@ internal fun DrawScope.drawMoodParticles(
             }
         }
         TrackMood.DARK_RAGE -> {
-            val emberPri = lerp(pri, Color(0xFFEF4444), 0.38f)
             val count = if (foreground) 8 else 36
             val start = if (foreground) 40 else 0
             for (k in 0 until count) {
@@ -1137,21 +1325,32 @@ internal fun DrawScope.drawMoodParticles(
                 val x = sim.x[i] * w
                 val y = sim.y[i] * h
                 val edge = if (foreground) discEdgeAttenuation(x, y, w, h) else 1f
-                val len = (10f + 26f * d) * hScale
+                val yFade = viewportEdgeFade(sim.y[i])
+                val len = (14f + 32f * d) * hScale
                 val cOff = sim.curl[i]
-                val sw = 0.9f + 1.6f * d
-                drawLine(emberPri.copy(alpha = 0.28f * d * edge * alpha), Offset(x + cOff * 0.55f, y + len), Offset(x - cOff * 0.22f, y + len * 0.46f), strokeWidth = sw * 0.7f, cap = StrokeCap.Round)
-                drawLine(emberPri.copy(alpha = 0.46f * d * edge * alpha), Offset(x - cOff * 0.22f, y + len * 0.46f), Offset(x, y), strokeWidth = sw, cap = StrokeCap.Round)
-                drawSpriteAt(sprites.glow, x, y, (2.2f + 5.8f * d) * hScale, tints.emberFilter, 0.72f * d * edge * alpha)
+                drawFeatheredStreak(
+                    sprites.rainStreak,
+                    x + cOff * 0.5f,
+                    y + len,
+                    -cOff * 0.5f,
+                    -len,
+                    (3.2f + 4.4f * d) * hScale,
+                    tints.emberFilter,
+                    0.56f * d * edge * yFade * alpha,
+                )
+                drawSpriteAt(sprites.glow, x, y, (2.4f + 6.0f * d) * hScale, tints.emberFilter, 0.74f * d * edge * yFade * alpha)
             }
             val ashCount = if (foreground) 4 else 10
             for (i in 0 until ashCount) {
                 val idx = 52 + i
                 val ax = sim.x[idx] * w
                 val ay = sim.y[idx] * h
-                val sz = (1.6f + sim.sizeRnd[idx] * 3.0f) * hScale
+                val yFade = viewportEdgeFade(sim.y[idx])
+                val sz = (2.6f + sim.sizeRnd[idx] * 4.2f) * hScale
                 rotate(degrees = t * 24f + i * 41f, pivot = Offset(ax, ay)) {
-                    drawOval(Color(0xFF0E0505).copy(alpha = 0.50f * alpha), Offset(ax - sz, ay - sz * 0.45f), Size(sz * 2f, sz * 0.9f))
+                    scale(scaleX = 1.35f, scaleY = 0.65f, pivot = Offset(ax, ay)) {
+                        drawSpriteAt(sprites.glow, ax, ay, sz, tints.ashFilter, 0.42f * yFade * alpha)
+                    }
                 }
             }
         }
@@ -1236,11 +1435,11 @@ internal fun DrawScope.drawMoodParticles(
                 val x = sim.x[i] * w
                 val y = sim.y[i] * h
                 val edge = if (foreground) discEdgeAttenuation(x, y, w, h) else 1f
-                val len = (22f + 48f * d) * hScale
-                val baseA = (0.11f + 0.20f * d) * (if (foreground) 0.45f * edge else 1f) * alpha
-                val sw = 0.7f + 1.2f * d
-                drawLine(hi.copy(alpha = baseA * 0.4f), Offset(x, y), Offset(x - len * 0.22f, y + len * 0.64f), strokeWidth = sw * 0.72f, cap = StrokeCap.Round)
-                drawLine(hi.copy(alpha = baseA), Offset(x - len * 0.19f, y + len * 0.56f), Offset(x - len * 0.34f, y + len), strokeWidth = sw, cap = StrokeCap.Round)
+                val len = (30f + 58f * d) * hScale
+                val yFade = viewportEdgeFade(sim.y[i])
+                val baseA = (0.14f + 0.24f * d) * (if (foreground) 0.52f * edge else 1f) * yFade * alpha
+                val sw = (2.8f + 3.4f * d) * hScale
+                drawFeatheredStreak(sprites.rainStreak, x, y, -len * 0.34f, len, sw, tints.rainTintFilter, baseA)
             }
         }
         TrackMood.COZY_HEARTH -> {

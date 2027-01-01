@@ -1549,6 +1549,7 @@ internal fun TrackLyricsModal(
     val sheetOpenAnim = remember { Animatable(0f) }
     var isExiting by remember { mutableStateOf(false) }
     var copiedJustNow by remember(track.id, lyricsResult) { mutableStateOf(false) }
+    var showLyricsShareSheet by remember(track.id, lyricsResult) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val swipeState = rememberVerticalSheetSwipeState(
         isAtTop = { scrollState.value == 0 },
@@ -1565,7 +1566,7 @@ internal fun TrackLyricsModal(
             }
         }
     }
-    PlatformBackHandler(onBack = triggerDismiss)
+    PlatformBackHandler(enabled = !showLyricsShareSheet, onBack = triggerDismiss)
     LaunchedEffect(Unit) {
         withFrameNanos { }
         sheetOpenAnim.animateTo(1f, spring(dampingRatio = 0.92f, stiffness = 210f))
@@ -1762,6 +1763,27 @@ internal fun TrackLyricsModal(
                                         maxLines = 1,
                                     )
                                 }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.56f))
+                                        .border(
+                                            0.8.dp,
+                                            Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.60f),
+                                            CircleShape,
+                                        )
+                                        .clickable { showLyricsShareSheet = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = strings.lyricsShareAction,
+                                        tint = colorScheme.onSurface,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
 
                             if (uiActions.isDesktop) {
@@ -1940,6 +1962,14 @@ internal fun TrackLyricsModal(
                         }
                     }
                 }
+            }
+
+            if (showLyricsShareSheet) {
+                LyricsShareSheet(
+                    track = track,
+                    lyricsResult = lyricsResult,
+                    onDismiss = { showLyricsShareSheet = false },
+                )
             }
         }
 }

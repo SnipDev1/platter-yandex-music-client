@@ -1479,6 +1479,156 @@ interface PlatterStrings {
         else -> "Long-press text to select a fragment"
     }
 
+    val lyricsShareAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Поделиться текстом"
+        AppLanguage.UKRAINIAN -> "Поділитися текстом"
+        else -> "Share lyrics"
+    }
+
+    val lyricsShareSelectTitle: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Выберите строки"
+        AppLanguage.UKRAINIAN -> "Виберіть рядки"
+        else -> "Select Lyrics"
+    }
+
+    fun lyricsLinesSelectedCount(count: Int, max: Int = 8): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> if (count >= max) "Выбрано $count (максимум)" else "Выбрано строк: $count"
+        AppLanguage.UKRAINIAN -> if (count >= max) "Вибрано $count (максимум)" else "Вибрано рядків: $count"
+        else -> if (count >= max) "$count lines selected (max)" else "$count lines selected"
+    }
+
+    val lyricsShareContinue: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Продолжить"
+        AppLanguage.UKRAINIAN -> "Продовжити"
+        else -> "Continue"
+    }
+
+    val lyricsShareEditAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Изменить строки"
+        AppLanguage.UKRAINIAN -> "Змінити рядки"
+        else -> "Edit lyrics"
+    }
+
+    val lyricsShareModeSong: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Трек"
+        AppLanguage.UKRAINIAN -> "Трек"
+        else -> "Song"
+    }
+
+    val lyricsShareModeLyrics: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Текст"
+        AppLanguage.UKRAINIAN -> "Текст"
+        else -> "Lyrics"
+    }
+
+    val lyricsShareTabBackground: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Фон"
+        AppLanguage.UKRAINIAN -> "Фон"
+        else -> "Background"
+    }
+
+    val lyricsShareTabStickers: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Стикеры"
+        AppLanguage.UKRAINIAN -> "Стікери"
+        else -> "Stickers"
+    }
+
+    val lyricsShareTabStyle: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Стиль"
+        AppLanguage.UKRAINIAN -> "Стиль"
+        else -> "Style"
+    }
+
+    val lyricsShareCustomPhoto: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Своё фото"
+        AppLanguage.UKRAINIAN -> "Своє фото"
+        else -> "Photo"
+    }
+
+    val lyricsShareClearStickers: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Очистить"
+        AppLanguage.UKRAINIAN -> "Очистити"
+        else -> "Clear"
+    }
+
+    val lyricsShareAlignLeft: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Слева"
+        AppLanguage.UKRAINIAN -> "Ліворуч"
+        else -> "Left"
+    }
+
+    val lyricsShareAlignCenter: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "По центру"
+        AppLanguage.UKRAINIAN -> "По центру"
+        else -> "Center"
+    }
+
+    val lyricsShareSizeLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Размер текста"
+        AppLanguage.UKRAINIAN -> "Розмір тексту"
+        else -> "Text size"
+    }
+
+    val lyricsShareDimLabel: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Затемнение фона"
+        AppLanguage.UKRAINIAN -> "Затемнення фону"
+        else -> "Photo dim"
+    }
+
+    val lyricsShareCopyLink: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Ссылка"
+        AppLanguage.UKRAINIAN -> "Посилання"
+        else -> "Copy link"
+    }
+
+    val lyricsShareLinkCopied: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Ссылка скопирована"
+        AppLanguage.UKRAINIAN -> "Посилання скопійовано"
+        else -> "Link copied"
+    }
+
+    val lyricsShareSaveAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сохранить"
+        AppLanguage.UKRAINIAN -> "Зберегти"
+        else -> "Save"
+    }
+
+    val lyricsShareSendAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Поделиться"
+        AppLanguage.UKRAINIAN -> "Поділитися"
+        else -> "Share"
+    }
+
+    fun lyricsCardSavedMsg(path: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сохранено: $path"
+        AppLanguage.UKRAINIAN -> "Збережено: $path"
+        else -> "Saved: $path"
+    }
+
+    fun lyricsCardSavedDesktopMsg(path: String): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сохранено и скопировано: $path"
+        AppLanguage.UKRAINIAN -> "Збережено та скопійовано: $path"
+        else -> "Saved & copied: $path"
+    }
+
+    val lyricsCardExportFailedMsg: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Не удалось создать карточку"
+        AppLanguage.UKRAINIAN -> "Не вдалося створити картку"
+        else -> "Failed to export card"
+    }
+
+    val lyricsShareSongSubtitlePrefix: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Трек"
+        AppLanguage.UKRAINIAN -> "Трек"
+        else -> "Song"
+    }
+
+    val lyricsShareStickersHint: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Перетаскивайте стикеры прямо по карточке"
+        AppLanguage.UKRAINIAN -> "Перетягуйте стікери прямо по картці"
+        else -> "Drag stickers across the card"
+    }
+
     val roomHostBadge: String get() = when (effectiveLanguage) {
         AppLanguage.RUSSIAN -> "Хост"
         AppLanguage.UKRAINIAN -> "Хост"

@@ -912,6 +912,84 @@ object AndroidMediaHelper {
         runCatching { context.startActivity(chooser) }
     }
 
+    suspend fun savePngImage(
+        context: Context,
+        fileName: String,
+        pngBytes: ByteArray,
+    ): String? = withContext(Dispatchers.IO) {
+        if (pngBytes.isEmpty()) return@withContext null
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "platter_card.png" }
+        val finalName = if (safeName.endsWith(".png", ignoreCase = true)) safeName else "$safeName.png"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, finalName)
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_PICTURES}/Platter")
+                    put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching null
+                val ok = runCatching {
+                    resolver.openOutputStream(uri)?.use { it.write(pngBytes) } ?: error("No stream")
+                }.isSuccess
+                if (ok) {
+                    values.clear()
+                    values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    "Pictures/Platter/$finalName"
+                } else {
+                    resolver.delete(uri, null, null)
+                    null
+                }
+            }.getOrNull()?.let { return@withContext it }
+        }
+        runCatching {
+            val dir = File(context.filesDir, "shared_cards").apply { mkdirs() }
+            val out = File(dir, finalName)
+            out.writeBytes(pngBytes)
+            out.absolutePath
+        }.getOrNull()
+    }
+
+    suspend fun sharePngImage(
+        context: Context,
+        fileName: String,
+        pngBytes: ByteArray,
+        title: String,
+        caption: String,
+    ): ShareOutcome? {
+        if (pngBytes.isEmpty()) return null
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "platter_card.png" }
+        val finalName = if (safeName.endsWith(".png", ignoreCase = true)) safeName else "$safeName.png"
+        val imageUri = withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
+                val outFile = File(dir, finalName)
+                outFile.writeBytes(pngBytes)
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+            }.getOrNull()
+        } ?: return null
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, imageUri)
+            if (caption.isNotBlank()) putExtra(Intent.EXTRA_TEXT, caption)
+            clipData = ClipData.newRawUri(title, imageUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, title).apply {
+            clipData = ClipData.newRawUri(title, imageUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (runCatching { context.startActivity(chooser) }.isSuccess) {
+            ShareOutcome.OpenedSystemShare
+        } else {
+            null
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun extractCertSha256Set(info: PackageInfo?): Set<String> {
         if (info == null) return emptySet()

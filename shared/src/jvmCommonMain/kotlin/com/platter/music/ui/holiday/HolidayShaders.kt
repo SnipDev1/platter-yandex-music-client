@@ -57,7 +57,7 @@ half4 main(float2 fragCoord) {
     float edgeDist = max(centered.x, centered.y);
     float cornerDist = length(max(centered - 0.44, 0.0));
 
-    if (edgeDist < 0.72 && cornerDist <= 0.001) {
+    if (edgeDist < 0.48 && cornerDist <= 0.001) {
         return half4(0.0);
     }
 
@@ -67,15 +67,16 @@ half4 main(float2 fragCoord) {
     float n3 = snoise(p * 22.0 + float2(-2.3, 4.1 + t * 0.15)) * 0.5 + 0.5;
     float mist = clamp(n1 * 0.56 + n2 * 0.30 + n3 * 0.14, 0.0, 1.0);
 
-    float env = smoothstep(0.80, 1.04, edgeDist + (mist - 0.45) * 0.14) * 0.42
-              + smoothstep(0.22, 0.86, cornerDist + (mist - 0.45) * 0.16) * 0.58;
+    float env = smoothstep(0.66, 1.04, edgeDist + (mist - 0.45) * 0.16) * 0.42
+              + smoothstep(0.16, 0.88, cornerDist + (mist - 0.45) * 0.18) * 0.58;
 
-    float topWarm = smoothstep(0.40, 0.0, uv.y) * u_warmMix;
+    float topWarm = smoothstep(0.44, 0.0, uv.y) * u_warmMix;
     float3 crispWhite = mix(u_frostColor, float3(0.92, 0.96, 1.00), 0.62);
-    float3 rgb = mix(u_frostColor, crispWhite, smoothstep(0.62, 0.95, mist) * 0.24);
+    float3 rgb = mix(u_frostColor, crispWhite, smoothstep(0.60, 0.95, mist) * 0.24);
     rgb = mix(rgb, u_warmTint, topWarm * 0.48 + (1.0 - n1) * 0.22);
 
-    float alpha = clamp(env * (0.12 + 0.14 * mist) * u_strength, 0.0, 0.18);
+    float rawAlpha = env * (0.12 + 0.14 * mist) * u_strength;
+    float alpha = (rawAlpha / (rawAlpha + 0.36)) * 0.22;
     return half4(rgb * alpha, alpha);
 }
 """
@@ -329,11 +330,15 @@ half4 main(float2 fragCoord) {
     float ridgeB = 0.42 + waveB;
     float ridgeC = 0.59 + waveC;
 
-    float cA = curtainMask(uv.y, ridgeA, px, u_time, 0.0) * smoothstep(0.02, 0.32, uv.x) * (1.0 - smoothstep(0.74, 1.0, uv.x) * 0.32);
-    float cB = curtainMask(uv.y, ridgeB, px, u_time * 0.9, 1.7) * smoothstep(0.0, 0.22, uv.x);
-    float cC = curtainMask(uv.y, ridgeC, px, u_time * 0.7, 3.4) * smoothstep(0.24, 0.82, uv.x);
+    float edgeX = smoothstep(0.0, 0.24, uv.x) * (1.0 - smoothstep(0.76, 1.0, uv.x));
+    float edgeY = smoothstep(0.0, 0.14, uv.y) * (1.0 - smoothstep(0.82, 1.0, uv.y));
+    float edgeFade = edgeX * edgeY;
 
-    float cornerQuiet = smoothstep(0.02, 0.24, uv.y) * smoothstep(0.0, 0.18, uv.x * (1.0 - uv.x) * 4.0 + 0.12);
+    float cA = curtainMask(uv.y, ridgeA, px, u_time, 0.0) * smoothstep(0.02, 0.32, uv.x) * (1.0 - smoothstep(0.70, 0.99, uv.x));
+    float cB = curtainMask(uv.y, ridgeB, px, u_time * 0.9, 1.7) * smoothstep(0.0, 0.26, uv.x) * (1.0 - smoothstep(0.74, 1.0, uv.x));
+    float cC = curtainMask(uv.y, ridgeC, px, u_time * 0.7, 3.4) * smoothstep(0.18, 0.60, uv.x) * (1.0 - smoothstep(0.76, 1.0, uv.x));
+
+    float cornerQuiet = smoothstep(0.0, 0.22, uv.y) * smoothstep(0.0, 0.18, uv.x * (1.0 - uv.x) * 4.0 + 0.08);
 
     float3 goldWarm = float3(0.95, 0.82, 0.56);
     float3 priCool = mix(u_primary, float3(0.76, 0.88, 0.98), 0.22);
@@ -349,9 +354,11 @@ half4 main(float2 fragCoord) {
     float weightSum = max(wA + wB + wC, 0.001);
     float3 rgb = (colA * wA + colB * wB + colC * wC) / weightSum;
 
-    float intensity = (wA + wB + wC) * mix(0.88, 1.0, cornerQuiet);
+    float intensity = (wA + wB + wC) * mix(0.88, 1.0, cornerQuiet) * edgeFade;
+    float rawAlpha = intensity * mix(0.14, 0.22, u_isDark);
     float maxAlpha = mix(0.18, 0.28, u_isDark);
-    float alpha = clamp(intensity * mix(0.14, 0.22, u_isDark), 0.0, maxAlpha);
+    // Soft-knee compression prevents hard contour bands where curtains overlap
+    float alpha = (rawAlpha / (rawAlpha + maxAlpha * 1.15)) * maxAlpha;
     return half4(rgb * alpha, alpha);
 }
 """

@@ -130,13 +130,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -833,57 +831,36 @@ fun RecordCrateSheet(
                                     resolveCrateHeaderPrefix(crate, tracks, trackCountLabel)
                                 }
                                 val crateTitleText = strings.crateTitle(crate)
-                                val headerText = remember(
-                                    prefixDisplay,
-                                    crateTitleText,
-                                    colorScheme.primary,
-                                    colorScheme.onSurfaceVariant,
-                                    colorScheme.onBackground,
-                                ) {
-                                    buildAnnotatedString {
-                                        if (prefixDisplay.isNotBlank()) {
-                                            withStyle(
-                                                SpanStyle(
-                                                    color = colorScheme.primary,
-                                                    fontWeight = FontWeight.Medium,
-                                                    fontSize = 17.5.sp,
-                                                ),
-                                            ) {
-                                                append(prefixDisplay)
-                                            }
-                                            withStyle(
-                                                SpanStyle(
-                                                    color = colorScheme.onSurfaceVariant,
-                                                    fontWeight = FontWeight.Medium,
-                                                    fontSize = 17.5.sp,
-                                                ),
-                                            ) {
-                                                append(" · ")
-                                            }
-                                        }
-                                        withStyle(
-                                            SpanStyle(
-                                                color = colorScheme.onBackground,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 17.5.sp,
-                                            ),
-                                        ) {
-                                            append(crateTitleText)
-                                        }
-                                    }
-                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 18.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Text(
-                                        text = headerText,
+                                        text = crateTitleText,
+                                        color = colorScheme.onBackground,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 17.5.sp,
+                                        textAlign = TextAlign.Center,
                                         maxLines = 1,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .platterSlowMarquee(LocalPlatterAnimationsActive.current),
                                     )
+                                    if (prefixDisplay.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = prefixDisplay,
+                                            color = colorScheme.primary,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 12.5.sp,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

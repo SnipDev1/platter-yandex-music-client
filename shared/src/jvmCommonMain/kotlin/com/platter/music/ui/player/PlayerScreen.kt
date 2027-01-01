@@ -1960,7 +1960,7 @@ private fun PlayerDeckStage(
                 )
             }
             discBackMenuContent?.invoke(deckSize)
-            MoodForegroundSlot(zIndex = 9.5f)
+            MoodForegroundSlot(zIndex = 9.5f, ownerPage = 0)
             HolidaySnowDepthSlot(plane = 1, zIndex = 10f, ownerPage = 0)
         }
     }

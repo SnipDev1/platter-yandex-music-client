@@ -2367,8 +2367,8 @@ actual fun PlatformMoodBackdropCanvas(
         val energy = energyProvider()
         val bassP = bassPulseProvider()
 
-        val scaledW = (size.width * 0.22f).roundToInt().coerceAtLeast(1)
-        val scaledH = (size.height * 0.22f).roundToInt().coerceAtLeast(1)
+        val scaledW = (size.width * 0.34f).roundToInt().coerceAtLeast(1)
+        val scaledH = (size.height * 0.34f).roundToInt().coerceAtLeast(1)
         val sw = scaledW.toFloat()
         val sh = scaledH.toFloat()
 
@@ -2413,3 +2413,14 @@ actual fun PlatformMoodBackdropCanvas(
 actual fun PlatformDisableSystemOverscroll(content: @Composable () -> Unit) {
     content()
 }
+
+actual fun androidx.compose.ui.graphics.ImageBitmap.encodeToPngBytes(): ByteArray? = runCatching {
+    val pixels = IntArray(width * height)
+    readPixels(pixels)
+    val img = java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+    img.setRGB(0, 0, width, height, pixels, 0, width)
+    java.io.ByteArrayOutputStream().use { out ->
+        if (!javax.imageio.ImageIO.write(img, "png", out)) return@runCatching null
+        out.toByteArray()
+    }
+}.getOrNull()

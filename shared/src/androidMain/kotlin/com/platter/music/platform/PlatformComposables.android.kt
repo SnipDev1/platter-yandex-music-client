@@ -2795,8 +2795,8 @@ private fun AgslMoodBackdropCanvas(
         val energy = energyProvider()
         val bassP = bassPulseProvider()
 
-        val scaledW = (size.width * 0.22f).roundToInt().coerceAtLeast(1)
-        val scaledH = (size.height * 0.22f).roundToInt().coerceAtLeast(1)
+        val scaledW = (size.width * 0.34f).roundToInt().coerceAtLeast(1)
+        val scaledH = (size.height * 0.34f).roundToInt().coerceAtLeast(1)
         val sw = scaledW.toFloat()
         val sh = scaledH.toFloat()
 
@@ -2837,3 +2837,18 @@ private fun AgslMoodBackdropCanvas(
 actual fun PlatformDisableSystemOverscroll(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalOverscrollConfiguration provides null, content = content)
 }
+
+actual fun androidx.compose.ui.graphics.ImageBitmap.encodeToPngBytes(): ByteArray? = runCatching {
+    val src = android.graphics.Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(width * height)
+    readPixels(pixels)
+    src.setPixels(pixels, 0, width, 0, 0, width, height)
+    try {
+        java.io.ByteArrayOutputStream().use { out ->
+            if (!src.compress(Bitmap.CompressFormat.PNG, 96, out)) return@runCatching null
+            out.toByteArray()
+        }
+    } finally {
+        if (!src.isRecycled) src.recycle()
+    }
+}.getOrNull()
