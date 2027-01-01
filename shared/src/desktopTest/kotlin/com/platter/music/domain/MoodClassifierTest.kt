@@ -181,20 +181,32 @@ class MoodClassifierTest {
     }
 
     @Test
-    fun `storm lightning never teleports mid-flash`() {
+    fun `storm lightning strikes on beat and never teleports mid-flash`() {
         val sim = MoodParticleSimulation()
         sim.ensureMood(TrackMood.STORMY_DRAMA)
-        sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.1f, highPulse = 0.9f)
+        // Silent frame -> no random strike
+        sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.05f, highPulse = 0.9f, bassPulse = 0f, isPlaying = true)
+        assertEquals(0f, sim.lightningFlash, 0.001f)
+        // Strong beat onset -> strikes proportional to beat intensity
+        sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.1f, highPulse = 0.2f, bassPulse = 0.88f, isPlaying = true)
         val initialX = sim.lightningBoltX
         val initialSeed = sim.lightningSeed
         val initialFlash = sim.lightningFlash
-        org.junit.Assert.assertTrue(initialFlash > 0.5f)
-        // Trigger high beats during active flash -> bolt stays anchored and decays smoothly!
-        repeat(10) {
-            sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.2f + it * 0.016f, highPulse = 0.95f)
+        val heavyPower = sim.lightningPower
+        org.junit.Assert.assertTrue(initialFlash > 0.7f)
+        // Repeated high beats during cooldown/flash -> bolt stays anchored and decays smoothly!
+        repeat(8) {
+            sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.12f + it * 0.016f, highPulse = 0.95f, bassPulse = 0.95f, isPlaying = true)
             assertEquals(initialX, sim.lightningBoltX, 0.0001f)
             assertEquals(initialSeed, sim.lightningSeed)
         }
         org.junit.Assert.assertTrue(sim.lightningFlash < initialFlash)
+        // After cooldown with drop -> soft beat strikes weaker than heavy beat
+        sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.6f, bassPulse = 0.05f, isPlaying = true)
+        repeat(28) {
+            sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.62f + it * 0.016f, bassPulse = 0.05f, isPlaying = true)
+        }
+        sim.step(TrackMood.STORMY_DRAMA, 0.016f, 1.2f, bassPulse = 0.44f, isPlaying = true)
+        org.junit.Assert.assertTrue(sim.lightningPower < heavyPower)
     }
 }

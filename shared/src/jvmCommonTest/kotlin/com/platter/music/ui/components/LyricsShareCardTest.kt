@@ -34,24 +34,26 @@ class LyricsShareCardTest {
     @Test
     fun toggleLyricLineSelection_enforcesMaxAndAllowsDeselect() {
         var sel = emptySet<Int>()
-        for (i in 0 until 10) {
-            sel = toggleLyricLineSelection(sel, i, maxLines = 8)
+        for (i in 0 until 8) {
+            sel = toggleLyricLineSelection(sel, i)
         }
-        assertEquals((0..7).toSet(), sel)
+        assertEquals((0..4).toSet(), sel)
 
-        sel = toggleLyricLineSelection(sel, 3, maxLines = 8)
-        assertEquals(7, sel.size)
-        assertTrue(3 !in sel)
+        sel = toggleLyricLineSelection(sel, 2)
+        assertEquals(4, sel.size)
+        assertTrue(2 !in sel)
 
-        sel = toggleLyricLineSelection(sel, 9, maxLines = 8)
-        assertEquals(8, sel.size)
-        assertTrue(9 in sel)
+        sel = toggleLyricLineSelection(sel, 7)
+        assertEquals(5, sel.size)
+        assertTrue(7 in sel)
     }
 
     @Test
-    fun formatSelectedLyricsQuote_ordersByTrackIndex() {
-        val lines = listOf("Zero", "One", "Two", "Three")
-        assertEquals("One\nThree", formatSelectedLyricsQuote(lines, setOf(3, 1)))
+    fun formatSelectedLyricsQuote_ordersAndInsertsEllipsisForGaps() {
+        val lines = listOf("Zero", "One", "Two", "Three", "Four")
+        assertEquals("One\n…\nThree", formatSelectedLyricsQuote(lines, setOf(3, 1)))
+        assertEquals("One\nTwo\n…\nFour", formatSelectedLyricsQuote(lines, setOf(1, 2, 4)))
+        assertEquals("One\nTwo", formatSelectedLyricsQuote(lines, setOf(1, 2)))
     }
 
     @Test
@@ -88,7 +90,10 @@ class LyricsShareCardTest {
         assertEquals(2, top.size)
         assertEquals(TrackMood.MYSTIC_AURORA, top[0].mood)
         assertEquals(80, top[0].sharePercent)
+        assertEquals(1, top[0].groqTrackCount)
+        assertEquals(1, top[0].tracks.size)
         assertEquals(TrackMood.MELANCHOLIC_RAIN, top[1].mood)
         assertEquals(20, top[1].sharePercent)
+        assertEquals(1, top[1].heuristicTrackCount)
     }
 }

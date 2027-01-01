@@ -3102,6 +3102,14 @@ class PlaybackController(
             warmImmediateNeighborCovers()
         }
 
+        // Extract cover palette independently of loadJob so audio stream fetch/buffering never delays bg colors.
+        if (cachedCurPalette == null) {
+            extractCoverAccent(track.coverUrl(300))
+        } else {
+            paletteJob?.cancel()
+            neighborPaletteJob?.cancel()
+        }
+
         loadJob?.cancel()
         loadJob = scope.launch {
             if (deferMediaIpcForLiveSwipe) {
@@ -3114,23 +3122,6 @@ class PlaybackController(
                 syncServiceTrackState()
                 repository.warmTrackCover(track)
                 warmImmediateNeighborCovers()
-            }
-            if (cachedCurPalette == null) {
-                launch {
-                    val palette = withContext(Dispatchers.IO) {
-                        getOrExtractCoverPalette(track.coverUrl(300))
-                    }
-                    if (matchesTrackCoverUrl(_state.value.currentTrack, track.coverUrl(300))) {
-                        _state.update {
-                            it.copy(
-                                coverPrimaryArgb = palette?.primaryArgb,
-                                coverSecondaryArgb = palette?.secondaryArgb,
-                                coverIsLight = palette?.isLightCover,
-                                coverWhiteness = palette?.coverWhiteness ?: 0f,
-                            )
-                        }
-                    }
-                }
             }
             if (!isRecapSoundtrackMode) {
                 cloudQueueId?.let { qid ->

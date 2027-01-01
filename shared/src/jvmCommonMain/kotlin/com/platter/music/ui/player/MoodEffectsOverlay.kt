@@ -419,6 +419,13 @@ private fun bakeRainBeadBitmap(sizePx: Int): ImageBitmap {
     return shadeHeightfieldDroplet(sizePx, sizePx, height, specularStrength = 0.85f)
 }
 
+/**
+ * RaindropFX-inspired optical glass droplet baker:
+ * Simulates a gravity-flattened capillary dome heightfield with finite-difference surface normals,
+ * renders darkened upper meniscus refraction (inverted horizon lens), bright bottom caustic arc,
+ * crisp Fresnel glass rim, and double window-pane specular highlights.
+ * Broad zero-alpha margin guarantees zero edge clipping.
+ */
 private fun shadeHeightfieldDroplet(
     wPx: Int,
     hPx: Int,
@@ -426,47 +433,58 @@ private fun shadeHeightfieldDroplet(
     specularStrength: Float,
 ): ImageBitmap {
     val pixels = IntArray(wPx * hPx)
-    val lx = -0.46f; val ly = -0.56f; val lz = 0.69f
+    val lx = -0.44f; val ly = -0.58f; val lz = 0.68f
     val invL = 1f / sqrt(lx * lx + ly * ly + lz * lz)
     val lxn = lx * invL; val lyn = ly * invL; val lzn = lz * invL
+    // Secondary dimmer window-pane reflection opposite the main specular lobe
+    val l2x = 0.48f; val l2y = 0.44f; val l2z = 0.76f
+    val invL2 = 1f / sqrt(l2x * l2x + l2y * l2y + l2z * l2z)
+    val l2xn = l2x * invL2; val l2yn = l2y * invL2; val l2zn = l2z * invL2
     for (y in 1 until hPx - 1) {
         for (x in 1 until wPx - 1) {
             val h = height[y * wPx + x]
             if (h <= 0.004f) continue
-            // Surface normal from finite-difference height gradient
-            val gx = (height[y * wPx + (x + 1)] - height[y * wPx + (x - 1)]) * 2.2f
-            val gy = (height[(y + 1) * wPx + x] - height[(y - 1) * wPx + x]) * 2.2f
+            val gx = (height[y * wPx + (x + 1)] - height[y * wPx + (x - 1)]) * 2.6f
+            val gy = (height[(y + 1) * wPx + x] - height[(y - 1) * wPx + x]) * 2.6f
             var nx = -gx
             var ny = -gy
             var nz = 1f
             val invN = 1f / sqrt(nx * nx + ny * ny + nz * nz)
             nx *= invN; ny *= invN; nz *= invN
 
-            val ndotl = (nx * lxn + ny * lyn + nz * lzn).coerceIn(0f, 1f)
-            // Blinn-Phong specular highlight mimicking glass reflection
             val hx = lxn; val hy = lyn; val hz = lzn + 1f
             val invH = 1f / sqrt(hx * hx + hy * hy + hz * hz)
             val ndoth = (nx * hx * invH + ny * hy * invH + nz * hz * invH).coerceIn(0f, 1f)
-            val spec = ndoth.pow(24f) * specularStrength
-            val broadSpec = ndoth.pow(5f) * 0.28f * specularStrength
+            val spec1 = ndoth.pow(30f) * specularStrength
+            val softSpec = ndoth.pow(6f) * 0.24f * specularStrength
 
-            // Fresnel rim reflection (glass edges catch ambient light softly)
-            val fresnel = (1f - nz).coerceIn(0f, 1f).pow(2.1f)
-            // Internal bottom caustic refraction arc (light focused down by convex water lens)
-            val caustic = (ny * 0.9f + 0.1f).coerceIn(0f, 1f).pow(2.4f) * smoothstepf(0.18f, 0.72f, h)
-            // Soft outer meniscus feather to exact 0 well inside canvas border (zero clipping)
+            val h2x = l2xn; val h2y = l2yn; val h2z = l2zn + 1f
+            val invH2 = 1f / sqrt(h2x * h2x + h2y * h2y + h2z * h2z)
+            val ndoth2 = (nx * h2x * invH2 + ny * h2y * invH2 + nz * h2z * invH2).coerceIn(0f, 1f)
+            val spec2 = ndoth2.pow(18f) * 0.42f * specularStrength
+
+            // Optical thickness/Fresnel rim gives droplets unmistakable refractive glass weight
+            val fresnel = (1f - nz).coerceIn(0f, 1f).pow(1.85f)
+            // Inverted sky/horizon refraction: dark upper shadow band + luminous bottom caustic crescent
+            val upperShade = (-ny * 0.85f + 0.12f).coerceIn(0f, 1f).pow(1.6f) * smoothstepf(0.08f, 0.48f, h)
+            val caustic = (ny * 0.92f + 0.08f).coerceIn(0f, 1f).pow(2.1f) * smoothstepf(0.14f, 0.68f, h)
             val edgeMask = smoothstepf(0.0f, 0.24f, h)
-            val bodyAlpha = (0.14f + 0.34f * fresnel + 0.48f * caustic + 0.85f * spec + broadSpec * 0.40f + 0.08f * ndotl) * edgeMask
+
+            val rimDark = fresnel * 0.48f * (1f - caustic * 0.6f)
+            val bright = (caustic * 0.72f + spec1 * 1.15f + softSpec * 0.45f + spec2 * 0.65f + fresnel * 0.28f).coerceIn(0f, 1f)
+            val bodyAlpha = (0.20f + 0.36f * fresnel + 0.46f * upperShade + 0.56f * caustic + 0.90f * spec1 + 0.42f * spec2) * edgeMask
             val a = (bodyAlpha * 255f).roundToInt().coerceIn(0, 255)
             if (a <= 0) continue
 
-            val lumR = (0.68f + 0.32f * (spec + caustic * 0.65f + fresnel * 0.45f)).coerceIn(0f, 1f)
-            val lumG = (0.83f + 0.17f * (spec + caustic * 0.65f + fresnel * 0.45f)).coerceIn(0f, 1f)
-            val lumB = (0.98f + 0.02f * spec).coerceIn(0f, 1f)
-            val r = (lumR * 255f).roundToInt().coerceIn(0, 255)
-            val g = (lumG * 255f).roundToInt().coerceIn(0, 255)
-            val b = (lumB * 255f).roundToInt().coerceIn(0, 255)
-            pixels[y * wPx + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            // Mix darkened refracted glass interior with bright cyan-white caustic & pure white glints
+            val baseTone = (0.24f + 0.66f * bright - 0.18f * upperShade - 0.14f * rimDark).coerceIn(0.08f, 1f)
+            val r = (baseTone * 0.90f + (spec1 + spec2 * 0.6f) * 0.32f).coerceIn(0f, 1f)
+            val g = (baseTone * 0.96f + caustic * 0.12f + (spec1 + spec2 * 0.6f) * 0.24f).coerceIn(0f, 1f)
+            val b = (baseTone * 1.06f + fresnel * 0.14f + caustic * 0.18f).coerceIn(0f, 1f)
+            pixels[y * wPx + x] = (a shl 24) or
+                ((r * 255f).roundToInt().coerceIn(0, 255) shl 16) or
+                ((g * 255f).roundToInt().coerceIn(0, 255) shl 8) or
+                (b * 255f).roundToInt().coerceIn(0, 255)
         }
     }
     return createArgbImageBitmap(wPx, hPx, pixels)
@@ -577,7 +595,13 @@ internal class MoodCrossfadePool(initialMood: TrackMood) {
     }
 
     /** Returns true while any crossfade is in progress (useful for keeping glass backdrop fresh). */
-    fun step(dtSec: Float, t: Float, audioHighPulse: Float): Boolean {
+    fun step(
+        dtSec: Float,
+        t: Float,
+        audioHighPulse: Float,
+        bassPulse: Float = 0f,
+        isPlaying: Boolean = true,
+    ): Boolean {
         val dt = dtSec.coerceIn(0.001f, 0.05f)
         val delta = dt / TRANSITION_DURATION_SEC
         var sum = 0f
@@ -602,7 +626,7 @@ internal class MoodCrossfadePool(initialMood: TrackMood) {
                     transitioning = true
                 }
             }
-            sims[i].step(m, dt, t, audioHighPulse)
+            sims[i].step(m, dt, t, audioHighPulse, bassPulse = bassPulse, isPlaying = isPlaying)
             slotHighPulses[i] = if (m == TrackMood.STORMY_DRAMA) sims[i].lightningFlash else audioHighPulse
             val eased = smootherStep01(rawWeights[i])
             normWeights[i] = eased
@@ -642,7 +666,7 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
     val dropSpeed = FloatArray(dropCount)
     val dropPhase = FloatArray(dropCount)
     // Fixed ring buffer of condensation trail beads left behind sliding drops (zero allocation).
-    val trailPerDrop = 10
+    val trailPerDrop = 14
     val trailX = FloatArray(dropCount * trailPerDrop)
     val trailY = FloatArray(dropCount * trailPerDrop)
     val trailAlpha = FloatArray(dropCount * trailPerDrop)
@@ -650,9 +674,19 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
     private val trailHead = IntArray(dropCount)
     private val trailDist = FloatArray(dropCount)
 
+    // RaindropFX-style sessile micro-condensation droplets swept/absorbed by sliding drops.
+    val mistCount = 96
+    val mistX = FloatArray(mistCount)
+    val mistY = FloatArray(mistCount)
+    val mistScale = FloatArray(mistCount)
+    val mistAlpha = FloatArray(mistCount)
+
     var lightningFlash: Float = 0f
+    var lightningPower: Float = 0.7f
     var lightningBoltX: Float = 0.64f
     var lightningSeed: Int = 911
+    private var prevBassPulse: Float = 0f
+    private var lightningCooldown: Float = 0f
     private var nextLightningAt: Float = 3.2f
 
     val starCount = 110
@@ -708,6 +742,12 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
                     trailAlpha[i * trailPerDrop + k] = 0f
                 }
             }
+            for (m in 0 until mistCount) {
+                mistX[m] = moodHash(s + 2100 + m * 13)
+                mistY[m] = moodHash(s + 2100 + m * 17)
+                mistScale[m] = 0.28f + moodHash(s + 2100 + m * 23) * 0.64f
+                mistAlpha[m] = 0.35f + moodHash(s + 2100 + m * 31) * 0.50f
+            }
         }
         if (mood == TrackMood.COSMIC_AMBIENT) {
             for (i in 0 until starCount) {
@@ -718,10 +758,20 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
             }
         }
         lightningFlash = 0f
+        lightningPower = 0.7f
+        prevBassPulse = 0f
+        lightningCooldown = 0f
         nextLightningAt = 2.6f
     }
 
-    fun step(mood: TrackMood, dtSec: Float, t: Float, highPulse: Float = 0f) {
+    fun step(
+        mood: TrackMood,
+        dtSec: Float,
+        t: Float,
+        highPulse: Float = 0f,
+        bassPulse: Float = 0f,
+        isPlaying: Boolean = true,
+    ) {
         ensureMood(mood)
         val dt = dtSec.coerceIn(0.001f, 0.05f)
         when (mood) {
@@ -734,6 +784,7 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
                 for (i in 0 until dropCount) {
                     stepSlidingGlassDrop(i, dt, t, speedBoost = 1f)
                 }
+                stepMistCondensation(dt)
             }
             TrackMood.STORMY_DRAMA -> {
                 for (i in 0 until maxParticles) {
@@ -742,15 +793,26 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
                     y[i] = wrapRange(y[i] + v * dt, -0.14f, 1.14f)
                 }
                 for (i in 0 until dropCount) {
-                    stepSlidingGlassDrop(i, dt, t, speedBoost = 1.45f)
+                    stepSlidingGlassDrop(i, dt, t, speedBoost = 1.55f)
                 }
-                lightningFlash *= exp(-3.8f * dt)
-                if (lightningFlash < 0.03f && (t >= nextLightningAt || highPulse > 0.72f)) {
-                    val slot = (t * 3.1f).toInt()
-                    lightningBoltX = 0.20f + moodHash(slot * 71 + 17) * 0.60f
-                    lightningSeed = 911 + slot * 17
-                    lightningFlash = 0.98f
-                    nextLightningAt = t + 3.0f + moodHash(slot * 37) * 2.8f
+                stepMistCondensation(dt * 1.4f)
+                lightningFlash *= exp(-4.2f * dt)
+                lightningCooldown = (lightningCooldown - dt).coerceAtLeast(0f)
+                val beatRise = bassPulse - prevBassPulse
+                prevBassPulse = bassPulse
+                val strongBeat = isPlaying && lightningCooldown <= 0f && (
+                    (bassPulse >= 0.36f && beatRise >= 0.055f) ||
+                        (bassPulse >= 0.72f && beatRise >= 0.02f)
+                    )
+                if (strongBeat) {
+                    val power = ((bassPulse - 0.24f) / 0.76f).coerceIn(0.35f, 1.0f)
+                    val slot = (t * 17.3f).toInt()
+                    lightningBoltX = 0.16f + moodHash(slot * 71 + 17) * 0.68f
+                    lightningSeed = 911 + slot * 31
+                    lightningPower = power
+                    lightningFlash = power
+                    lightningCooldown = if (power > 0.78f) 0.24f else 0.40f
+                    nextLightningAt = t + 3.0f
                 }
             }
             TrackMood.TENDER_BLOSSOM -> {
@@ -802,21 +864,43 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
         } else {
             dropY[i] = nextY
             trailDist[i] += dy
-            if (trailDist[i] >= 0.022f) {
+            if (trailDist[i] >= 0.017f) {
                 trailDist[i] = 0f
                 val slot = i * trailPerDrop + trailHead[i]
                 trailX[slot] = dropX[i] + sin(prevY * 22f + dropPhase[i]) * 0.0045f
-                trailY[slot] = prevY - 0.010f
-                trailAlpha[slot] = 0.72f
-                trailSize[slot] = 0.16f + moodHash(slot * 29 + (t * 10f).toInt()) * 0.18f
+                trailY[slot] = prevY - 0.009f
+                trailAlpha[slot] = 0.80f
+                trailSize[slot] = 0.16f + moodHash(slot * 29 + (t * 10f).toInt()) * 0.20f
                 trailHead[i] = (trailHead[i] + 1) % trailPerDrop
             }
+            // Sweep/coalesce nearby sessile mist beads along the sliding drop's path (RaindropFX behavior).
+            val curX = dropX[i] + sin(nextY * 22f + dropPhase[i]) * 0.0045f
+            val sweepR = 0.028f * dropScale[i]
+            val sweepR2 = sweepR * sweepR
+            for (m in 0 until mistCount) {
+                if (mistAlpha[m] <= 0.12f) continue
+                val mdx = mistX[m] - curX
+                val mdy = mistY[m] - nextY
+                if (mdx * mdx + mdy * mdy < sweepR2) {
+                    mistAlpha[m] = 0f
+                }
+            }
         }
-        val decay = exp(-0.42f * dt)
+        val decay = exp(-0.34f * dt)
         val base = i * trailPerDrop
         for (k in 0 until trailPerDrop) {
             val a = trailAlpha[base + k] * decay
             trailAlpha[base + k] = if (a < 0.02f) 0f else a
+        }
+    }
+
+    private fun stepMistCondensation(dt: Float) {
+        val rate = 0.08f * dt
+        for (m in 0 until mistCount) {
+            val cur = mistAlpha[m]
+            if (cur < 0.85f) {
+                mistAlpha[m] = (cur + rate * (0.4f + mistScale[m])).coerceAtMost(0.85f)
+            }
         }
     }
 }
@@ -978,7 +1062,13 @@ fun rememberMoodEffectsState(
 
                 val t = timeSecRef[0] + dt
                 timeSecRef[0] = t
-                val isTransitioning = pool.step(dt, t, highRef[0])
+                val isTransitioning = pool.step(
+                    dtSec = dt,
+                    t = t,
+                    audioHighPulse = highRef[0],
+                    bassPulse = if (latestIsPlaying) r.bassPulse else 0f,
+                    isPlaying = latestIsPlaying,
+                )
 
                 frameTick++
                 val notifyInterval = if (isTransitioning) 16_000_000L else 32_000_000L
@@ -1212,27 +1302,33 @@ private fun DrawScope.drawFractalBolt(
     scratchPath.reset()
     scratchPath.moveTo(bx[0], by[0])
     for (i in 1..16) scratchPath.lineTo(bx[i], by[i])
-    drawPath(scratchPath, glow.copy(alpha = 0.12f * alpha), style = BOLT_WIDE_STROKE)
-    drawPath(scratchPath, glow.copy(alpha = 0.28f * alpha), style = BOLT_GLOW_STROKE)
-    drawPath(scratchPath, Color(0xFFBAE6FD).copy(alpha = 0.62f * alpha), style = BOLT_MID_STROKE)
-    drawPath(scratchPath, Color.White.copy(alpha = 0.96f * alpha), style = BOLT_CORE_STROKE)
+    val pwr = sim.lightningPower.coerceIn(0.35f, 1.0f)
+    val wideStyle = Stroke(width = 18f + 26f * pwr, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val glowStyle = Stroke(width = 8f + 10f * pwr, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val midStyle = Stroke(width = 3.0f + 3.2f * pwr, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val coreStyle = Stroke(width = 1.2f + 1.4f * pwr, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    drawPath(scratchPath, glow.copy(alpha = (0.10f + 0.14f * pwr) * alpha), style = wideStyle)
+    drawPath(scratchPath, glow.copy(alpha = (0.24f + 0.22f * pwr) * alpha), style = glowStyle)
+    drawPath(scratchPath, Color(0xFFBAE6FD).copy(alpha = (0.55f + 0.30f * pwr) * alpha), style = midStyle)
+    drawPath(scratchPath, Color.White.copy(alpha = (0.88f + 0.12f * pwr) * alpha), style = coreStyle)
 
-    // 3 secondary branching forks extending outward & downward past the disc
+    // Secondary branching forks scale from 1 (soft kick) up to 4 (heavy drop).
     val fx = sim.forkX
     val fy = sim.forkY
-    val branchNodes = intArrayOf(3, 7, 11)
-    val branchDirs = floatArrayOf(-1f, 1f, -1f)
-    for (bIdx in branchNodes.indices) {
+    val branchNodes = intArrayOf(3, 6, 9, 12)
+    val branchDirs = floatArrayOf(-1f, 1f, -1f, 1f)
+    val forkCount = (1 + (pwr * 3.1f).toInt()).coerceIn(1, branchNodes.size)
+    for (bIdx in 0 until forkCount) {
         val anchor = branchNodes[bIdx]
         val sx0 = bx[anchor]
         val sy0 = by[anchor]
         val dir = branchDirs[bIdx] * if ((seed + bIdx) % 2 == 0) 1f else -1f
-        val spanX = disp * (1.5f + moodHash(seed + bIdx * 53) * 1.1f) * dir
-        val spanY = (y1 - y0) * (0.20f + moodHash(seed + bIdx * 67) * 0.14f)
+        val spanX = disp * (1.2f + 0.9f * pwr + moodHash(seed + bIdx * 53) * 1.1f) * dir
+        val spanY = (y1 - y0) * (0.16f + 0.14f * pwr + moodHash(seed + bIdx * 67) * 0.12f)
         fx[0] = sx0; fy[0] = sy0
-        fx[8] = sx0 + spanX; fy[8] = (sy0 + spanY).coerceAtMost(size.height * 1.02f)
+        fx[8] = sx0 + spanX; fy[8] = (sy0 + spanY).coerceAtMost(size.height * 1.04f)
         var fStep = 8
-        var fDisp = disp * 0.48f
+        var fDisp = disp * (0.42f + 0.18f * pwr)
         var fLvl = 0
         while (fStep > 1) {
             val half = fStep shr 1
@@ -1250,8 +1346,8 @@ private fun DrawScope.drawFractalBolt(
         scratchPath.reset()
         scratchPath.moveTo(fx[0], fy[0])
         for (j in 1..8) scratchPath.lineTo(fx[j], fy[j])
-        drawPath(scratchPath, glow.copy(alpha = 0.22f * alpha), style = FORK_GLOW_STROKE)
-        drawPath(scratchPath, Color.White.copy(alpha = 0.72f * alpha), style = FORK_CORE_STROKE)
+        drawPath(scratchPath, glow.copy(alpha = (0.16f + 0.16f * pwr) * alpha), style = FORK_GLOW_STROKE)
+        drawPath(scratchPath, Color.White.copy(alpha = (0.62f + 0.28f * pwr) * alpha), style = FORK_CORE_STROKE)
     }
 }
 
@@ -1264,6 +1360,17 @@ private fun DrawScope.drawSimulatedGlassDrops(
     hScale: Float,
     alpha: Float,
 ) {
+    // 1. Static/condensing micro-droplet field wiped clear along sliding raindrop tracks
+    val flashBoost = (1f + sim.lightningFlash * 0.45f).coerceAtMost(1.45f)
+    for (m in 0 until sim.mistCount) {
+        val ma = sim.mistAlpha[m]
+        if (ma <= 0.08f) continue
+        val mx = sim.mistX[m] * w
+        val my = sim.mistY[m] * h
+        val rad = (2.8f + sim.mistScale[m] * 5.8f) * hScale
+        drawSpriteAt(sprites.rainBead, mx, my, rad, tints.rainTintFilter, (ma * alpha * 0.56f * flashBoost).coerceIn(0f, 0.85f), FilterQuality.Low)
+    }
+    // 2. Sliding refractive drops + their sinuous evaporating micro-droplet trails
     for (i in 0 until sim.dropCount) {
         val dwF = (26f * sim.dropScale[i] * hScale).coerceAtLeast(12f)
         val dhF = (dwF * 1.34f).coerceAtLeast(16f)
@@ -1272,9 +1379,8 @@ private fun DrawScope.drawSimulatedGlassDrops(
         val dxF = sim.dropX[i] * w + sin(sim.dropY[i] * 22f + sim.dropPhase[i]) * 3.5f * hScale
         val dyF = sim.dropY[i] * h
         val edgeFade = viewportEdgeFade(sim.dropY[i])
-        val da = (0.86f * edgeFade * alpha).coerceIn(0f, 1f)
+        val da = (0.90f * edgeFade * alpha * flashBoost).coerceIn(0f, 1f)
 
-        // Render simulated stick-slip condensation beads left behind the sliding drop
         val base = i * sim.trailPerDrop
         for (k in 0 until sim.trailPerDrop) {
             val ta = sim.trailAlpha[base + k]
@@ -1282,7 +1388,7 @@ private fun DrawScope.drawSimulatedGlassDrops(
             val tyNorm = sim.trailY[base + k]
             val tFade = viewportEdgeFade(tyNorm)
             val bRad = maxOf(1.8f, dwF * sim.trailSize[base + k])
-            drawSpriteAt(sprites.rainBead, sim.trailX[base + k] * w, tyNorm * h, bRad, tints.rainTintFilter, (ta * tFade * alpha * 0.85f).coerceIn(0f, 1f), FilterQuality.Medium)
+            drawSpriteAt(sprites.rainBead, sim.trailX[base + k] * w, tyNorm * h, bRad, tints.rainTintFilter, (ta * tFade * alpha * 0.88f * flashBoost).coerceIn(0f, 1f), FilterQuality.Medium)
         }
         if (da <= 0.02f) continue
         translate(left = dxF - dwF * 0.5f, top = dyF - dhF * 0.5f) {
@@ -1509,12 +1615,14 @@ internal fun DrawScope.drawMoodParticles(
         }
         TrackMood.STORMY_DRAMA -> {
             if (!foreground && sim.lightningFlash > 0.03f) {
-                if (sim.lightningFlash > 0.35f) {
-                    drawRect(Color(0xFFDCEEFF).copy(alpha = ((sim.lightningFlash - 0.35f) * 0.22f * alpha).coerceIn(0f, 0.22f)))
+                val pwr = sim.lightningPower.coerceIn(0.35f, 1.0f)
+                if (sim.lightningFlash > 0.25f) {
+                    drawRect(Color(0xFFDCEEFF).copy(alpha = ((sim.lightningFlash - 0.25f) * (0.14f + 0.16f * pwr) * alpha).coerceIn(0f, 0.26f)))
                 }
                 val bx = w * sim.lightningBoltX
-                val endX = bx + (moodHash(sim.lightningSeed + 19) - 0.5f) * w * 0.24f
-                drawFractalBolt(bx, 0f, endX, h * 0.96f, 62f * hScale, sim.lightningSeed, hi, sim.lightningFlash * alpha, sim, scratchPath)
+                val endX = bx + (moodHash(sim.lightningSeed + 19) - 0.5f) * w * 0.26f
+                val endY = h * (0.76f + 0.24f * pwr)
+                drawFractalBolt(bx, 0f, endX, endY, (46f + 30f * pwr) * hScale, sim.lightningSeed, hi, sim.lightningFlash * alpha, sim, scratchPath)
             }
             val count = if (foreground) 10 else 56
             val start = if (foreground) 52 else 0

@@ -34,10 +34,20 @@ data class TrackMoodResult(
 )
 
 @Immutable
+data class MoodTrackContribution(
+    val track: Track,
+    val plays: Int,
+    val source: String,
+)
+
+@Immutable
 data class MoodStatEntry(
     val mood: TrackMood,
     val plays: Int,
     val sharePercent: Int,
+    val tracks: List<MoodTrackContribution> = emptyList(),
+    val groqTrackCount: Int = 0,
+    val heuristicTrackCount: Int = 0,
 )
 
 /**
@@ -48,24 +58,41 @@ fun computeTopMoods(
     tracksById: Map<String, Track>,
     playCounts: Map<String, Int>,
     cachedMoods: Map<String, TrackMood>,
-    limit: Int = 3,
+    limit: Int = 10,
 ): List<MoodStatEntry> {
     if (playCounts.isEmpty()) return emptyList()
     val totals = IntArray(TrackMood.entries.size)
+    val contributions = Array(TrackMood.entries.size) { mutableListOf<MoodTrackContribution>() }
+    val groqCounts = IntArray(TrackMood.entries.size)
+    val heuristicCounts = IntArray(TrackMood.entries.size)
     var totalPlays = 0
     for ((trackId, rawCount) in playCounts) {
         if (rawCount <= 0) continue
         val track = tracksById[trackId] ?: continue
-        val mood = cachedMoods[trackId]
-            ?: MoodClassifier.classify(title = track.title, artists = track.artists).mood
+        val cached = cachedMoods[trackId]
+        val mood = cached ?: MoodClassifier.classify(title = track.title, artists = track.artists).mood
+        val source = if (cached != null) "groq" else "heuristic"
         totals[mood.index] += rawCount
+        contributions[mood.index].add(MoodTrackContribution(track, rawCount, source))
+        if (cached != null) groqCounts[mood.index]++ else heuristicCounts[mood.index]++
         totalPlays += rawCount
     }
     if (totalPlays <= 0) return emptyList()
     return TrackMood.entries
         .mapNotNull { mood ->
             val plays = totals[mood.index]
-            if (plays <= 0) null else MoodStatEntry(mood, plays, ((plays * 100f) / totalPlays).toInt().coerceIn(1, 100))
+            if (plays <= 0) {
+                null
+            } else {
+                MoodStatEntry(
+                    mood = mood,
+                    plays = plays,
+                    sharePercent = ((plays * 100f) / totalPlays).toInt().coerceIn(1, 100),
+                    tracks = contributions[mood.index].sortedByDescending { it.plays },
+                    groqTrackCount = groqCounts[mood.index],
+                    heuristicTrackCount = heuristicCounts[mood.index],
+                )
+            }
         }
         .sortedByDescending { it.plays }
         .take(limit.coerceAtLeast(1))

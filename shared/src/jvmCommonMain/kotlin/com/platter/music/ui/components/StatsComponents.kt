@@ -865,12 +865,18 @@ private fun TrackDetailPill(
 fun TopMoodSection(
     moods: List<com.platter.music.domain.model.MoodStatEntry>,
     period: PlayStatsPeriod,
+    onShowAll: (() -> Unit)? = null,
 ) {
     if (moods.isEmpty()) return
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val primaryMood = moods.first()
+    val totalPlays = moods.sumOf { it.plays }
+    val totalTracks = moods.sumOf { it.tracks.size }
+    val totalAi = moods.sumOf { it.groqTrackCount }
+    val totalAuto = moods.sumOf { it.heuristicTrackCount }
+    val previewMoods = moods.take(4)
 
     Surface(
         modifier = Modifier
@@ -884,7 +890,8 @@ fun TopMoodSection(
                 blurRadius = 0.dp,
                 refractionThickness = 18.dp,
                 dispersion = 4.4f,
-            ),
+            )
+            .then(if (onShowAll != null) Modifier.clickable(onClick = onShowAll) else Modifier),
         shape = RoundedCornerShape(26.dp),
         color = Color.Transparent,
         border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)),
@@ -907,21 +914,31 @@ fun TopMoodSection(
                         color = colorScheme.onSurface,
                     )
                     Text(
-                        text = "${strings.statsPeriodFull(period)} · ${strings.topMoodSubtitle}",
+                        text = "${strings.statsPeriodFull(period)} · ${strings.trackMoodLabel(primaryMood.mood)} (${primaryMood.sharePercent}%)",
                         fontSize = 12.sp,
                         color = colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = "${primaryMood.sharePercent}%",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = colorScheme.primary,
-                )
+                if (onShowAll != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = if (deckColors.isDark) 0.08f else 0.44f),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.52f)),
+                        modifier = Modifier.clip(CircleShape).clickable(onClick = onShowAll),
+                    ) {
+                        Text(
+                            text = strings.topMoodDetailsAction,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                moods.forEachIndexed { idx, entry ->
+                previewMoods.forEachIndexed { idx, entry ->
                     val frac = (entry.sharePercent / 100f).coerceIn(0.05f, 1f)
                     val accent = if (idx == 0) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -959,6 +976,168 @@ fun TopMoodSection(
                                     .clip(CircleShape)
                                     .background(accent),
                             )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = strings.topMoodMethodSummary(totalPlays, totalTracks, totalAi, totalAuto),
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                color = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+            )
+        }
+    }
+}
+
+@Composable
+fun AllMoodStatsSheet(
+    moods: List<com.platter.music.domain.model.MoodStatEntry>,
+    period: PlayStatsPeriod,
+    onPlayTrack: (Track, List<Track>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val uiActions = LocalPlatformUiActions.current
+    val listState = rememberLazyListState()
+    val totalPlays = moods.sumOf { it.plays }
+    val totalTracks = moods.sumOf { it.tracks.size }
+    val totalAi = moods.sumOf { it.groqTrackCount }
+    val totalAuto = moods.sumOf { it.heuristicTrackCount }
+
+    StatsGlassSheetFrame(
+        title = strings.topMoodTitle,
+        subtitle = "${strings.statsPeriodFull(period)} · $totalPlays",
+        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isScrollInProgress = { listState.isScrollInProgress },
+        onDismiss = onDismiss,
+    ) { _ ->
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberPlatterFlingBehavior(),
+            modifier = Modifier
+                .fillMaxSize()
+                .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "mood_method_summary") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White.copy(alpha = if (deckColors.isDark) 0.06f else 0.42f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.12f else 0.48f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = strings.topMoodMethodSummary(totalPlays, totalTracks, totalAi, totalAuto),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
+            itemsIndexed(moods, key = { _, e -> e.mood.id }) { _, entry ->
+                val queueList = remember(entry) { entry.tracks.map { it.track } }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White.copy(alpha = if (deckColors.isDark) 0.055f else 0.38f),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.12f else 0.46f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = strings.trackMoodLabel(entry.mood),
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "${entry.sharePercent}% · ${entry.plays}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.primary,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.30f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth((entry.sharePercent / 100f).coerceIn(0.05f, 1f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(colorScheme.primary),
+                            )
+                        }
+                        entry.tracks.take(8).forEach { contrib ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onPlayTrack(contrib.track, queueList) }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = contrib.track.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (contrib.track.artists.isNotBlank()) {
+                                        Text(
+                                            text = contrib.track.artists,
+                                            fontSize = 11.sp,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (contrib.source == "groq") {
+                                        colorScheme.primary.copy(alpha = 0.20f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.08f)
+                                    },
+                                ) {
+                                    Text(
+                                        text = strings.moodSourceBadge(contrib.source),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (contrib.source == "groq") colorScheme.primary else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "${contrib.plays}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -1214,6 +1393,10 @@ sealed interface TopStatsOverlayRequest {
         val period: PlayStatsPeriod,
         val tracksByAlbumId: Map<String, Track>,
         val savedAlbumsById: Map<String, Crate>,
+    ) : TopStatsOverlayRequest
+    data class Moods(
+        val period: PlayStatsPeriod,
+        val moods: List<com.platter.music.domain.model.MoodStatEntry>,
     ) : TopStatsOverlayRequest
 }
 

@@ -1491,10 +1491,10 @@ interface PlatterStrings {
         else -> "Select Lyrics"
     }
 
-    fun lyricsLinesSelectedCount(count: Int, max: Int = 8): String = when (effectiveLanguage) {
-        AppLanguage.RUSSIAN -> if (count >= max) "Выбрано $count (максимум)" else "Выбрано строк: $count"
-        AppLanguage.UKRAINIAN -> if (count >= max) "Вибрано $count (максимум)" else "Вибрано рядків: $count"
-        else -> if (count >= max) "$count lines selected (max)" else "$count lines selected"
+    fun lyricsLinesSelectedCount(count: Int, max: Int = 5): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> if (count >= max) "Выбрано $count (максимум)" else "Выбрано строк: $count из $max"
+        AppLanguage.UKRAINIAN -> if (count >= max) "Вибрано $count (максимум)" else "Вибрано рядків: $count з $max"
+        else -> if (count >= max) "$count lines selected (max)" else "$count / $max lines selected"
     }
 
     val lyricsShareContinue: String get() = when (effectiveLanguage) {
@@ -1653,56 +1653,77 @@ interface PlatterStrings {
         else -> "Based on your listens"
     }
 
+    val topMoodDetailsAction: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Подробнее"
+        AppLanguage.UKRAINIAN -> "Детальніше"
+        else -> "Details"
+    }
+
+    fun topMoodMethodSummary(plays: Int, tracks: Int, aiCount: Int, autoCount: Int): String = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Посчитано по $plays просл. ($tracks трек.): $aiCount через AI, $autoCount по названию и ритму"
+        AppLanguage.UKRAINIAN -> "Пораховано за $plays просл. ($tracks трек.): $aiCount через AI, $autoCount за назвою і ритмом"
+        else -> "Based on $plays plays ($tracks tracks): $aiCount via AI, $autoCount by title & rhythm"
+    }
+
+    fun moodSourceBadge(source: String): String = when (source) {
+        "groq" -> "AI"
+        else -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Авто"
+            AppLanguage.UKRAINIAN -> "Авто"
+            else -> "Auto"
+        }
+    }
+
     fun trackMoodLabel(mood: com.platter.music.domain.model.TrackMood): String = when (mood) {
         com.platter.music.domain.model.TrackMood.MELANCHOLIC_RAIN -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Меланхолия и дождь"
-            AppLanguage.UKRAINIAN -> "Меланхолія і дощ"
-            else -> "Melancholic Rain"
+            AppLanguage.RUSSIAN -> "Грустный"
+            AppLanguage.UKRAINIAN -> "Сумний"
+            else -> "Sad"
         }
         com.platter.music.domain.model.TrackMood.GOLDEN_HOUR -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Тёплая ностальгия"
-            AppLanguage.UKRAINIAN -> "Тепла ностальгія"
-            else -> "Golden Hour"
+            AppLanguage.RUSSIAN -> "Ностальгический"
+            AppLanguage.UKRAINIAN -> "Ностальгічний"
+            else -> "Nostalgic"
         }
         com.platter.music.domain.model.TrackMood.EUPHORIC_ELECTRIC -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Драйв и эйфория"
-            AppLanguage.UKRAINIAN -> "Драйв і ейфорія"
-            else -> "Euphoric Electric"
+            AppLanguage.RUSSIAN -> "Весёлый"
+            AppLanguage.UKRAINIAN -> "Веселий"
+            else -> "Happy"
         }
         com.platter.music.domain.model.TrackMood.DARK_RAGE -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Огонь и ярость"
-            AppLanguage.UKRAINIAN -> "Вогонь і лють"
-            else -> "Dark Rage"
+            AppLanguage.RUSSIAN -> "Агрессивный"
+            AppLanguage.UKRAINIAN -> "Агресивний"
+            else -> "Intense"
         }
         com.platter.music.domain.model.TrackMood.COSMIC_AMBIENT -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Космос и эмбиент"
-            AppLanguage.UKRAINIAN -> "Космос і ембієнт"
-            else -> "Cosmic Ambient"
+            AppLanguage.RUSSIAN -> "Мечтательный"
+            AppLanguage.UKRAINIAN -> "Мрійливий"
+            else -> "Dreamy"
         }
         com.platter.music.domain.model.TrackMood.CITY_BOKEH -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Ночной город"
-            AppLanguage.UKRAINIAN -> "Нічне місто"
-            else -> "City Bokeh"
+            AppLanguage.RUSSIAN -> "Спокойный"
+            AppLanguage.UKRAINIAN -> "Спокійний"
+            else -> "Chill"
         }
         com.platter.music.domain.model.TrackMood.TENDER_BLOSSOM -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Нежность и любовь"
-            AppLanguage.UKRAINIAN -> "Ніжність і кохання"
-            else -> "Tender Blossom"
+            AppLanguage.RUSSIAN -> "Романтичный"
+            AppLanguage.UKRAINIAN -> "Романтичний"
+            else -> "Romantic"
         }
         com.platter.music.domain.model.TrackMood.STORMY_DRAMA -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Гроза и драма"
-            AppLanguage.UKRAINIAN -> "Гроза і драма"
-            else -> "Stormy Drama"
+            AppLanguage.RUSSIAN -> "Драматичный"
+            AppLanguage.UKRAINIAN -> "Драматичний"
+            else -> "Dramatic"
         }
         com.platter.music.domain.model.TrackMood.COZY_HEARTH -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Уют и тепло"
-            AppLanguage.UKRAINIAN -> "Затишок і тепло"
-            else -> "Cozy Hearth"
+            AppLanguage.RUSSIAN -> "Уютный"
+            AppLanguage.UKRAINIAN -> "Затишний"
+            else -> "Cozy"
         }
         com.platter.music.domain.model.TrackMood.MYSTIC_AURORA -> when (effectiveLanguage) {
-            AppLanguage.RUSSIAN -> "Северное сияние"
-            AppLanguage.UKRAINIAN -> "Північне сяйво"
-            else -> "Mystic Aurora"
+            AppLanguage.RUSSIAN -> "Загадочный"
+            AppLanguage.UKRAINIAN -> "Загадковий"
+            else -> "Mysterious"
         }
     }
 

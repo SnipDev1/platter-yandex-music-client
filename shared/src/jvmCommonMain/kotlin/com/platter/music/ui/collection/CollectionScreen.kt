@@ -955,6 +955,9 @@ fun CollectionScreen(
                 com.platter.music.ui.components.TopMoodSection(
                     moods = topMoods,
                     period = playStatsPeriod,
+                    onShowAll = openTopStatsOverlay?.let { opener ->
+                        { opener(TopStatsOverlayRequest.Moods(playStatsPeriod, topMoods)) }
+                    },
                 )
             }
         }

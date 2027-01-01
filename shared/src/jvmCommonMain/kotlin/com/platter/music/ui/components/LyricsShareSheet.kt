@@ -129,7 +129,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-internal const val MAX_SHARE_LYRIC_LINES = 8
+internal const val MAX_SHARE_LYRIC_LINES = 5
 
 private const val BG_BLURRED_COVER = 0
 private const val BG_COVER_GRADIENT = 1
@@ -194,7 +194,18 @@ internal fun toggleLyricLineSelection(
 internal fun formatSelectedLyricsQuote(
     lines: List<String>,
     selected: Set<Int>,
-): String = selected.sorted().mapNotNull { lines.getOrNull(it) }.joinToString("\n")
+): String {
+    val sorted = selected.sorted().filter { it in lines.indices }
+    if (sorted.isEmpty()) return ""
+    val out = ArrayList<String>(sorted.size * 2)
+    for (i in sorted.indices) {
+        if (i > 0 && sorted[i] > sorted[i - 1] + 1) {
+            out.add("…")
+        }
+        out.add(lines[sorted[i]])
+    }
+    return out.joinToString("\n")
+}
 
 internal fun mapRootDropToCardFraction(
     dropInRoot: Offset,
@@ -443,10 +454,18 @@ internal fun LyricsShareSheet(
                         ) {
                             itemsIndexed(lines, key = { idx, _ -> idx }) { idx, line ->
                                 val isSelected = idx in selectedIndices
-                                val pillBg = if (isSelected) Color.White.copy(alpha = 0.96f) else Color.White.copy(alpha = 0.08f)
-                                val pillFg = if (isSelected) Color(0xFF14161A) else Color.White.copy(alpha = 0.72f)
+                                val pillBg = if (isSelected) {
+                                    colorScheme.primary.copy(alpha = 0.24f)
+                                } else {
+                                    Color.White.copy(alpha = 0.055f)
+                                }
+                                val pillFg = if (isSelected) {
+                                    Color.White
+                                } else {
+                                    Color.White.copy(alpha = 0.68f)
+                                }
                                 val pillBorder = if (isSelected) {
-                                    BorderStroke(1.dp, Color.White)
+                                    BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.82f))
                                 } else {
                                     BorderStroke(0.7.dp, Color.White.copy(alpha = 0.12f))
                                 }
@@ -461,14 +480,41 @@ internal fun LyricsShareSheet(
                                     color = pillBg,
                                     border = pillBorder,
                                 ) {
-                                    Text(
-                                        text = line,
-                                        fontSize = 17.sp,
-                                        lineHeight = 22.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = pillFg,
-                                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = line,
+                                            fontSize = 16.sp,
+                                            lineHeight = 21.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = pillFg,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) colorScheme.primary else Color.White.copy(alpha = 0.08f))
+                                                .border(
+                                                    0.8.dp,
+                                                    if (isSelected) colorScheme.primary else Color.White.copy(alpha = 0.18f),
+                                                    CircleShape,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = colorScheme.onPrimary,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -484,14 +530,18 @@ internal fun LyricsShareSheet(
                                     step = LyricsShareStep.PREVIEW
                                 },
                             shape = CircleShape,
-                            color = if (canContinue) Color.White else Color.White.copy(alpha = 0.22f),
+                            color = if (canContinue) colorScheme.primary.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(
+                                0.9.dp,
+                                if (canContinue) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
+                            ),
                             shadowElevation = if (canContinue) 10.dp else 0.dp,
                         ) {
                             Text(
                                 text = strings.lyricsShareContinue,
                                 fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (canContinue) Color(0xFF14161A) else Color.White.copy(alpha = 0.55f),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canContinue) colorScheme.onPrimary else Color.White.copy(alpha = 0.50f),
                                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 11.dp),
                             )
                         }
@@ -611,7 +661,14 @@ internal fun LyricsShareSheet(
                                                 .weight(1f)
                                                 .fillMaxHeight()
                                                 .clip(CircleShape)
-                                                .background(if (selected) Color.White else Color.Transparent)
+                                                .background(if (selected) colorScheme.primary.copy(alpha = 0.28f) else Color.Transparent)
+                                                .then(
+                                                    if (selected) {
+                                                        Modifier.border(0.8.dp, colorScheme.primary.copy(alpha = 0.72f), CircleShape)
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
                                                 .clickable {
                                                     cardMode = mode
                                                     if (mode == ShareCardMode.LYRICS && selectedIndices.isEmpty()) {
@@ -625,7 +682,7 @@ internal fun LyricsShareSheet(
                                                 fontSize = 12.5.sp,
                                                 lineHeight = 14.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (selected) Color(0xFF14161A) else colorScheme.onSurface,
+                                                color = if (selected) Color.White else colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                             )
                                         }
@@ -917,13 +974,18 @@ internal fun LyricsShareSheet(
                                                 TextAlign.Center to strings.lyricsShareAlignCenter,
                                             ).forEach { (align, label) ->
                                                 val sel = textAlign == align
-                                                val fg = if (sel) Color(0xFF14161A) else colorScheme.onSurface
+                                                val fg = if (sel) Color.White else colorScheme.onSurfaceVariant
                                                 Row(
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .height(32.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (sel) Color.White else Color.White.copy(alpha = 0.08f))
+                                                        .background(if (sel) colorScheme.primary.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.06f))
+                                                        .border(
+                                                            0.8.dp,
+                                                            if (sel) colorScheme.primary.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
+                                                            CircleShape,
+                                                        )
                                                         .clickable { textAlign = align }
                                                         .padding(horizontal = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -952,7 +1014,12 @@ internal fun LyricsShareSheet(
                                                     modifier = Modifier
                                                         .size(32.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (sel) Color.White else Color.White.copy(alpha = 0.08f))
+                                                        .background(if (sel) colorScheme.primary.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.06f))
+                                                        .border(
+                                                            0.8.dp,
+                                                            if (sel) colorScheme.primary.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
+                                                            CircleShape,
+                                                        )
                                                         .clickable { fontSize = opt },
                                                     contentAlignment = Alignment.Center,
                                                 ) {
@@ -961,7 +1028,7 @@ internal fun LyricsShareSheet(
                                                         fontSize = 12.sp,
                                                         lineHeight = 13.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = if (sel) Color(0xFF14161A) else colorScheme.onSurface,
+                                                        color = if (sel) Color.White else colorScheme.onSurfaceVariant,
                                                     )
                                                 }
                                             }
@@ -1440,7 +1507,7 @@ private fun LyricsShareCardCanvas(
                         fontWeight = FontWeight.ExtraBold,
                         color = fgPrimary,
                         textAlign = textAlign,
-                        maxLines = 8,
+                        maxLines = 9,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth(),
                     )

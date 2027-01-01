@@ -2072,7 +2072,9 @@ fun PlatterRoot(
                 .coerceIn(0f, (PlatterTab.entries.size - 1).toFloat())
         },
         visibilityProvider = {
-            val blocked = showSettings || showRecap || showHolidayRecap || activeRztTrack != null || openedCrate != null || openedArtistId != null || showSearch
+            // Only Player-hosted crates cover the Player tab; Collection crates/artists fade naturally via pagePos.
+            val crateCoversPlayer = openedCrate != null && openedCrateHostPage == PlatterTab.PLAYER.ordinal
+            val blocked = showSettings || showRecap || showHolidayRecap || activeRztTrack != null || crateCoversPlayer || showSearch
             if (blocked) {
                 0f
             } else {
@@ -3006,7 +3008,7 @@ fun PlatterRoot(
                             val topMoods = remember(listeningStats.trackStats, statsTracksById, playStatsPeriod, resolvedTrackMood) {
                                 val cachedMoods = app.repository.snapshotCachedGroqMoods()
                                 val counts = listeningStats.trackStats.mapValues { (_, st) -> st.countFor(playStatsPeriod) }
-                                com.platter.music.domain.model.computeTopMoods(statsTracksById, counts, cachedMoods, limit = 3)
+                                com.platter.music.domain.model.computeTopMoods(statsTracksById, counts, cachedMoods, limit = 10)
                             }
                             CollectionScreen(
                                 crates = crates,
@@ -3570,7 +3572,7 @@ fun PlatterRoot(
                     .conflate()
                     .collect { snap ->
                         if (!first) {
-                            delay(if (kotlin.math.abs(discSwipeFractionState.floatValue) > 0.001f || schemeBlendProgress.value < 0.999f) 16L else 36L)
+                            delay(16L)
                         }
                         first = false
                         updatePlatformStaticAmbientBackdrop(
@@ -3813,7 +3815,6 @@ fun PlatterRoot(
                 LocalPlatterAnimationsActive.current &&
                     !mainAreaOccluded &&
                     !socialOccluded &&
-                    !showingModalQueueSheet &&
                     !showWaveTuner &&
                     !showListeningRoom &&
                     isPlayerVisibleInPager &&
@@ -4292,6 +4293,15 @@ fun PlatterRoot(
                         tracksByAlbumId = req.tracksByAlbumId,
                         savedAlbumsById = req.savedAlbumsById,
                         onOpenAlbum = ::openAlbumById,
+                        onDismiss = { activeTopStatsRequest = null },
+                    )
+                    is TopStatsOverlayRequest.Moods -> com.platter.music.ui.components.AllMoodStatsSheet(
+                        moods = req.moods,
+                        period = req.period,
+                        onPlayTrack = { tr, list ->
+                            activeTopStatsRequest = null
+                            playStatsTrackList(tr, list, strings.topMoodTitle)
+                        },
                         onDismiss = { activeTopStatsRequest = null },
                     )
                 }

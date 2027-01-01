@@ -269,15 +269,15 @@ internal fun advanceFloatingHeartClockSec(
 }
 
 /**
- * Calm floating pink hearts rising softly and gently pulsing with the live beat.
+ * Volumetric 3D glossy pink hearts falling gently from the top and pulsing with the live beat.
  */
 @Composable
 fun FloatingHeartsOverlay(
     modifier: Modifier = Modifier,
     heartCount: Int = 8,
-    intensity: Float = 0.85f,
+    intensity: Float = 0.90f,
     beatProvider: () -> Float = { 0f },
-    fallFromTop: Boolean = LocalHolidayDiscFrostEnabled.current,
+    fallFromTop: Boolean = true,
     active: Boolean = true,
 ) {
     val particles = remember(heartCount) {
@@ -285,27 +285,18 @@ fun FloatingHeartsOverlay(
             val seed = (i * 37 + 13) % 100
             HeartParticleSpec(
                 xFrac = 0.08f + ((i + 0.5f) / heartCount.coerceAtLeast(1)) * 0.84f,
-                speed = 0.075f + (seed % 6) * 0.009f,
+                speed = 0.075f + (seed % 6) * 0.010f,
                 phase = (i * 0.6180339f) % 1f,
-                sizeDp = 8.5f + (seed % 5) * 1.8f,
-                swayDp = 3.5f + (seed % 4) * 1.2f,
+                sizeDp = 15f + (seed % 5) * 3.0f,
+                swayDp = 6f + (seed % 4) * 2.2f,
                 swayFreq = 1.05f + (seed % 3) * 0.22f,
-                maxTiltDeg = if (i % 2 == 0) 9f else -9f,
-                peakAlpha = (0.22f + (seed % 5) * 0.045f),
+                maxTiltDeg = if (i % 2 == 0) 14f else -14f,
+                peakAlpha = (0.48f + (seed % 5) * 0.08f),
             )
         }
     }
 
-    val heartPath = remember {
-        Path().apply {
-            moveTo(0f, -0.24f)
-            cubicTo(-0.34f, -0.64f, -1.0f, -0.22f, -1.0f, 0.22f)
-            cubicTo(-1.0f, 0.56f, -0.52f, 0.84f, 0f, 1.0f)
-            cubicTo(0.52f, 0.84f, 1.0f, 0.56f, 1.0f, 0.22f)
-            cubicTo(1.0f, -0.22f, 0.34f, -0.64f, 0f, -0.24f)
-            close()
-        }
-    }
+    val heartBitmap = remember { bakeVolumetricHeartBitmap(64) }
 
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val animationsActive = LocalPlatterAnimationsActive.current && active
@@ -356,29 +347,77 @@ fun FloatingHeartsOverlay(
             }
             val halfSize = (sizePx[i] * (0.88f + 0.18f * life) * beatScale) * 0.5f
             val tilt = sin(t * p.swayFreq * 0.8f + p.phase * 4f) * p.maxTiltDeg
+            val drawSide = (halfSize * 2.2f).toInt().coerceAtLeast(4)
 
             withTransform({
                 translate(left = cx, top = cy)
                 rotate(degrees = tilt, pivot = Offset.Zero)
-                scale(scaleX = halfSize * 1.32f, scaleY = halfSize * 1.32f, pivot = Offset.Zero)
             }) {
-                drawPath(
-                    path = heartPath,
-                    color = HEART_GLOW_COLOR.copy(alpha = alpha * 0.28f),
-                )
-            }
-            withTransform({
-                translate(left = cx, top = cy)
-                rotate(degrees = tilt, pivot = Offset.Zero)
-                scale(scaleX = halfSize, scaleY = halfSize, pivot = Offset.Zero)
-            }) {
-                drawPath(
-                    path = heartPath,
-                    color = HEART_CORE_COLOR.copy(alpha = alpha),
+                drawImage(
+                    image = heartBitmap,
+                    dstOffset = androidx.compose.ui.unit.IntOffset(-drawSide / 2, -drawSide / 2),
+                    dstSize = androidx.compose.ui.unit.IntSize(drawSide, drawSide),
+                    alpha = alpha.coerceIn(0f, 0.92f),
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
                 )
             }
         }
     }
+}
+
+/**
+ * Heightfield-shaded 3D glossy volumetric heart sprite with soft ambient halo,
+ * subsurface bottom pink bounce, top-left specular highlight, and zero-alpha padding.
+ */
+private fun bakeVolumetricHeartBitmap(sizePx: Int): androidx.compose.ui.graphics.ImageBitmap {
+    val height = FloatArray(sizePx * sizePx)
+    val inv = 1f / (sizePx - 1).coerceAtLeast(1)
+    for (y in 0 until sizePx) {
+        // Flip y so classic heart SDF stands upright inside padded [-1.55, 1.55] box
+        val py = -(y * inv * 2f - 1f) * 1.55f + 0.12f
+        for (x in 0 until sizePx) {
+            val px = (x * inv * 2f - 1f) * 1.55f
+            val ax = kotlin.math.abs(px)
+            // Smooth implicit heart formula: (x^2 + y^2 - 1)^3 - x^2*y^3 <= 0
+            val q = ax * ax + py * py - 0.82f
+            val sdf = q * q * q - ax * ax * py * py * py * 1.15f
+            if (sdf < 0f) {
+                height[y * sizePx + x] = kotlin.math.sqrt((-sdf).coerceAtLeast(0f)).coerceAtMost(1.2f)
+            }
+        }
+    }
+    val pixels = IntArray(sizePx * sizePx)
+    val lx = -0.45f; val ly = -0.58f; val lz = 0.68f
+    val invL = 1f / kotlin.math.sqrt(lx * lx + ly * ly + lz * lz)
+    val lxn = lx * invL; val lyn = ly * invL; val lzn = lz * invL
+    for (y in 1 until sizePx - 1) {
+        for (x in 1 until sizePx - 1) {
+            val h = height[y * sizePx + x]
+            if (h <= 0.002f) continue
+            val gx = (height[y * sizePx + (x + 1)] - height[y * sizePx + (x - 1)]) * 2.8f
+            val gy = (height[(y + 1) * sizePx + x] - height[(y - 1) * sizePx + x]) * 2.8f
+            var nx = -gx; var ny = -gy; var nz = 1f
+            val invN = 1f / kotlin.math.sqrt(nx * nx + ny * ny + nz * nz)
+            nx *= invN; ny *= invN; nz *= invN
+
+            val ndotl = (nx * lxn + ny * lyn + nz * lzn).coerceIn(0f, 1f)
+            val hx = lxn; val hy = lyn; val hz = lzn + 1f
+            val invH = 1f / kotlin.math.sqrt(hx * hx + hy * hy + hz * hz)
+            val ndoth = (nx * hx * invH + ny * hy * invH + nz * hz * invH).coerceIn(0f, 1f)
+            val spec = Math.pow(ndoth.toDouble(), 20.0).toFloat()
+            val fresnel = Math.pow((1f - nz).coerceIn(0f, 1f).toDouble(), 2.2).toFloat()
+            val subsurf = (ny * 0.6f + 0.4f).coerceIn(0f, 1f) * 0.25f
+
+            val edgeA = (h / 0.14f).coerceIn(0f, 1f)
+            val shade = 0.46f + 0.44f * ndotl + subsurf + 0.22f * fresnel
+            val r = (1.00f * shade + 0.45f * spec).coerceIn(0f, 1f)
+            val g = (0.28f * shade + 0.18f * fresnel + 0.72f * spec).coerceIn(0f, 1f)
+            val b = (0.56f * shade + 0.26f * fresnel + 0.76f * spec).coerceIn(0f, 1f)
+            val a = (edgeA * 255f).toInt().coerceIn(0, 255)
+            pixels[y * sizePx + x] = (a shl 24) or ((r * 255f).toInt() shl 16) or ((g * 255f).toInt() shl 8) or (b * 255f).toInt()
+        }
+    }
+    return com.platter.music.platform.createArgbImageBitmap(sizePx, sizePx, pixels)
 }
 
 private val HEART_GLOW_COLOR = Color(0xFFFF6CA8)
