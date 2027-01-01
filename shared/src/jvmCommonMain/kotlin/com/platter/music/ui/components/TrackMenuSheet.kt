@@ -768,7 +768,7 @@ fun TrackMenuSheet(
                                     ),
                                     modifier = Modifier.size(34.dp),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                             contentDescription = if (isLiked) strings.likedAction else strings.likeAction,
@@ -795,7 +795,7 @@ fun TrackMenuSheet(
                                     ),
                                     modifier = Modifier.size(34.dp),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         CrossedHeartIcon(
                                             isDisliked = isDisliked,
                                             tint = when {
@@ -1307,6 +1307,7 @@ private fun TrackMenuGridTile(
             Text(
                 text = label,
                 fontSize = 12.sp,
+                lineHeight = 14.sp,
                 fontWeight = FontWeight.Medium,
                 color = contentTint,
                 maxLines = 1,

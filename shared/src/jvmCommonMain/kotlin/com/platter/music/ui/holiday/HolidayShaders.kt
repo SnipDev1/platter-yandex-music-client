@@ -340,25 +340,25 @@ half4 main(float2 fragCoord) {
 
     float cornerQuiet = smoothstep(0.0, 0.22, uv.y) * smoothstep(0.0, 0.18, uv.x * (1.0 - uv.x) * 4.0 + 0.08);
 
-    float3 goldWarm = float3(0.95, 0.82, 0.56);
-    float3 priCool = mix(u_primary, float3(0.76, 0.88, 0.98), 0.22);
-    float3 secWarm = mix(u_secondary, goldWarm, 0.34);
+    float3 goldWarm = float3(0.98, 0.88, 0.58);
+    float3 priCool = mix(u_primary, float3(0.18, 0.96, 0.76), 0.52);
+    float3 secWarm = mix(u_secondary, float3(0.72, 0.42, 1.00), 0.46);
 
-    float3 colA = mix(priCool, goldWarm, 0.16);
-    float3 colB = mix(u_secondary, priCool, smoothstep(0.30, 0.85, uv.x));
-    float3 colC = secWarm;
+    float3 colA = mix(priCool, float3(0.32, 1.00, 0.84), 0.34);
+    float3 colB = mix(secWarm, priCool, smoothstep(0.26, 0.82, uv.x));
+    float3 colC = mix(secWarm, goldWarm, 0.24);
 
-    float wA = cA * 0.85;
-    float wB = cB * 0.78;
-    float wC = cC * 0.42;
+    float wA = cA * 1.12;
+    float wB = cB * 1.04;
+    float wC = cC * 0.62;
     float weightSum = max(wA + wB + wC, 0.001);
     float3 rgb = (colA * wA + colB * wB + colC * wC) / weightSum;
 
-    float intensity = (wA + wB + wC) * mix(0.88, 1.0, cornerQuiet) * edgeFade;
-    float rawAlpha = intensity * mix(0.14, 0.22, u_isDark);
-    float maxAlpha = mix(0.18, 0.28, u_isDark);
+    float intensity = (wA + wB + wC) * mix(0.92, 1.06, cornerQuiet) * edgeFade;
+    float rawAlpha = intensity * mix(0.26, 0.38, u_isDark);
+    float maxAlpha = mix(0.30, 0.44, u_isDark);
     // Soft-knee compression prevents hard contour bands where curtains overlap
-    float alpha = (rawAlpha / (rawAlpha + maxAlpha * 1.15)) * maxAlpha;
+    float alpha = (rawAlpha / (rawAlpha + maxAlpha * 1.05)) * maxAlpha;
     return half4(rgb * alpha, alpha);
 }
 """

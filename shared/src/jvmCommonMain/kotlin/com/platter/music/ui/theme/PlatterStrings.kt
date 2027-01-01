@@ -1629,6 +1629,83 @@ interface PlatterStrings {
         else -> "Drag stickers across the card"
     }
 
+    val likedHeartsBackgroundTitle: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Сердечки от лайков на фоне"
+        AppLanguage.UKRAINIAN -> "Сердечка від лайків на фоні"
+        else -> "Liked hearts on background"
+    }
+
+    val likedHeartsBackgroundSubtitle: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Показывать летающие сердечки для лайкнутых треков"
+        AppLanguage.UKRAINIAN -> "Показувати літаючі сердечка для вподобаних треків"
+        else -> "Show floating hearts for liked tracks"
+    }
+
+    val topMoodTitle: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "Основное настроение"
+        AppLanguage.UKRAINIAN -> "Основний настрій"
+        else -> "Top Mood"
+    }
+
+    val topMoodSubtitle: String get() = when (effectiveLanguage) {
+        AppLanguage.RUSSIAN -> "По прослушанным трекам"
+        AppLanguage.UKRAINIAN -> "За прослуханими треками"
+        else -> "Based on your listens"
+    }
+
+    fun trackMoodLabel(mood: com.platter.music.domain.model.TrackMood): String = when (mood) {
+        com.platter.music.domain.model.TrackMood.MELANCHOLIC_RAIN -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Меланхолия и дождь"
+            AppLanguage.UKRAINIAN -> "Меланхолія і дощ"
+            else -> "Melancholic Rain"
+        }
+        com.platter.music.domain.model.TrackMood.GOLDEN_HOUR -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Тёплая ностальгия"
+            AppLanguage.UKRAINIAN -> "Тепла ностальгія"
+            else -> "Golden Hour"
+        }
+        com.platter.music.domain.model.TrackMood.EUPHORIC_ELECTRIC -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Драйв и эйфория"
+            AppLanguage.UKRAINIAN -> "Драйв і ейфорія"
+            else -> "Euphoric Electric"
+        }
+        com.platter.music.domain.model.TrackMood.DARK_RAGE -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Огонь и ярость"
+            AppLanguage.UKRAINIAN -> "Вогонь і лють"
+            else -> "Dark Rage"
+        }
+        com.platter.music.domain.model.TrackMood.COSMIC_AMBIENT -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Космос и эмбиент"
+            AppLanguage.UKRAINIAN -> "Космос і ембієнт"
+            else -> "Cosmic Ambient"
+        }
+        com.platter.music.domain.model.TrackMood.CITY_BOKEH -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Ночной город"
+            AppLanguage.UKRAINIAN -> "Нічне місто"
+            else -> "City Bokeh"
+        }
+        com.platter.music.domain.model.TrackMood.TENDER_BLOSSOM -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Нежность и любовь"
+            AppLanguage.UKRAINIAN -> "Ніжність і кохання"
+            else -> "Tender Blossom"
+        }
+        com.platter.music.domain.model.TrackMood.STORMY_DRAMA -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Гроза и драма"
+            AppLanguage.UKRAINIAN -> "Гроза і драма"
+            else -> "Stormy Drama"
+        }
+        com.platter.music.domain.model.TrackMood.COZY_HEARTH -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Уют и тепло"
+            AppLanguage.UKRAINIAN -> "Затишок і тепло"
+            else -> "Cozy Hearth"
+        }
+        com.platter.music.domain.model.TrackMood.MYSTIC_AURORA -> when (effectiveLanguage) {
+            AppLanguage.RUSSIAN -> "Северное сияние"
+            AppLanguage.UKRAINIAN -> "Північне сяйво"
+            else -> "Mystic Aurora"
+        }
+    }
+
     val roomHostBadge: String get() = when (effectiveLanguage) {
         AppLanguage.RUSSIAN -> "Хост"
         AppLanguage.UKRAINIAN -> "Хост"

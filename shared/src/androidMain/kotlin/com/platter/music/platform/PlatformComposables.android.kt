@@ -2852,3 +2852,8 @@ actual fun androidx.compose.ui.graphics.ImageBitmap.encodeToPngBytes(): ByteArra
         if (!src.isRecycled) src.recycle()
     }
 }.getOrNull()
+
+actual fun createArgbImageBitmap(width: Int, height: Int, pixels: IntArray): androidx.compose.ui.graphics.ImageBitmap {
+    val bmp = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    return bmp.asImageBitmap()
+}

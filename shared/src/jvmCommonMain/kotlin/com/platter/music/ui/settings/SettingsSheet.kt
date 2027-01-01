@@ -76,6 +76,7 @@ fun SettingsScreen(
     onOpenRecap: () -> Unit = {},
     onToggleHolidayTheme: (Boolean) -> Unit = {},
     onToggleMoodEffects: (Boolean) -> Unit = {},
+    onToggleLikedHeartsBackground: (Boolean) -> Unit = {},
     onOpenHolidayRecap: () -> Unit = {},
     onReplayHolidayBlizzard: () -> Unit = {},
     onToggleCoverAccent: (Boolean) -> Unit = {},
@@ -207,6 +208,12 @@ fun SettingsScreen(
             subtitle = strings.moodEffectsSubtitle(),
             checked = settings.moodBackgroundEffectsEnabled,
             onCheckedChange = onToggleMoodEffects,
+        )
+        SettingToggleRow(
+            title = strings.likedHeartsBackgroundTitle,
+            subtitle = strings.likedHeartsBackgroundSubtitle,
+            checked = settings.likedHeartsBackgroundEnabled,
+            onCheckedChange = onToggleLikedHeartsBackground,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),

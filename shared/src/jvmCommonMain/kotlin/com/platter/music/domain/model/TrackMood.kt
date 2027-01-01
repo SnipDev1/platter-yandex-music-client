@@ -33,6 +33,44 @@ data class TrackMoodResult(
     val source: String,
 )
 
+@Immutable
+data class MoodStatEntry(
+    val mood: TrackMood,
+    val plays: Int,
+    val sharePercent: Int,
+)
+
+/**
+ * Aggregates play-count-weighted listening mood breakdown using cached Groq moods first
+ * and deterministic title/artist classification fallback when uncached.
+ */
+fun computeTopMoods(
+    tracksById: Map<String, Track>,
+    playCounts: Map<String, Int>,
+    cachedMoods: Map<String, TrackMood>,
+    limit: Int = 3,
+): List<MoodStatEntry> {
+    if (playCounts.isEmpty()) return emptyList()
+    val totals = IntArray(TrackMood.entries.size)
+    var totalPlays = 0
+    for ((trackId, rawCount) in playCounts) {
+        if (rawCount <= 0) continue
+        val track = tracksById[trackId] ?: continue
+        val mood = cachedMoods[trackId]
+            ?: MoodClassifier.classify(title = track.title, artists = track.artists).mood
+        totals[mood.index] += rawCount
+        totalPlays += rawCount
+    }
+    if (totalPlays <= 0) return emptyList()
+    return TrackMood.entries
+        .mapNotNull { mood ->
+            val plays = totals[mood.index]
+            if (plays <= 0) null else MoodStatEntry(mood, plays, ((plays * 100f) / totalPlays).toInt().coerceIn(1, 100))
+        }
+        .sortedByDescending { it.plays }
+        .take(limit.coerceAtLeast(1))
+}
+
 /**
  * Deterministic multilingual keyword + DSP Russell-plane fallback classifier used whenever
  * Groq is unreachable, rate-limited, or lyrics are unavailable.

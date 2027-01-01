@@ -277,6 +277,8 @@ import com.platter.music.ui.components.SocialHubSheet
 import com.platter.music.ui.components.CustomLyricsSheet
 import com.platter.music.ui.components.DiscBackTrackMenu
 import com.platter.music.ui.components.LyricsEditorSheet
+import com.platter.music.ui.components.LyricsShareSheet
+import com.platter.music.ui.components.ShareCardMode
 import com.platter.music.ui.components.TrackMenuSheet
 import com.platter.music.ui.components.TrackStatsSheet
 import com.platter.music.ui.components.VinylTrackCover
@@ -501,6 +503,7 @@ fun PlatterRoot(
     var activeRztTrack by remember { mutableStateOf<Track?>(null) }
     var rztRefreshEpoch by remember { mutableIntStateOf(0) }
     var fullLyricsModalTrack by remember { mutableStateOf<Track?>(null) }
+    var songShareCardTarget by remember { mutableStateOf<Track?>(null) }
     var commentsSheetTrack by remember { mutableStateOf<Track?>(null) }
     var lyricsEditorTarget by remember { mutableStateOf<Pair<Track, LyricsResult>?>(null) }
     var customLyricsTarget by remember { mutableStateOf<Track?>(null) }
@@ -2659,6 +2662,7 @@ fun PlatterRoot(
                                     hapticsEnabled = settings.hapticsEnabled,
                                     tiltLightingEnabled = settings.tiltLightingEnabled,
                                     bpmDiscSpeedEnabled = settings.bpmDiscSpeedEnabled,
+                                    likedHeartsBackgroundEnabled = settings.likedHeartsBackgroundEnabled,
                                     likedTrackIds = likedTrackIds,
                                     personalTopTrackIds = personalTopTrackIds,
                                     playScores = playScores,
@@ -2892,13 +2896,9 @@ fun PlatterRoot(
                                                 onCancelSleepTimer = {
                                                     app.playbackController.cancelSleepTimer()
                                                 },
-                                                onOpenShareSheet = if (!liveDiscTrack.id.startsWith("local_")) {
-                                                    {
-                                                        dismissDiscMenu()
-                                                        shareChatAttachment = liveDiscTrack.toChatAttachment()
-                                                    }
-                                                } else {
-                                                    null
+                                                onOpenShareSheet = {
+                                                    dismissDiscMenu()
+                                                    songShareCardTarget = liveDiscTrack
                                                 },
                                                 commentsCount = friendsState.trackCommentsByTrackId[liveDiscTrack.id].orEmpty().size,
                                                 onOpenComments = if (!liveDiscTrack.id.startsWith("local_") && isAuthenticated) {
@@ -3003,12 +3003,18 @@ fun PlatterRoot(
                                     scaleY = 1f
                                 },
                             ) {
+                            val topMoods = remember(listeningStats.trackStats, statsTracksById, playStatsPeriod, resolvedTrackMood) {
+                                val cachedMoods = app.repository.snapshotCachedGroqMoods()
+                                val counts = listeningStats.trackStats.mapValues { (_, st) -> st.countFor(playStatsPeriod) }
+                                com.platter.music.domain.model.computeTopMoods(statsTracksById, counts, cachedMoods, limit = 3)
+                            }
                             CollectionScreen(
                                 crates = crates,
                                 listState = collectionListState,
                                 likedAlbumIds = likedAlbumIds,
                                 listeningStats = listeningStats,
                                 statsTracksById = statsTracksById,
+                                topMoods = topMoods,
                                 personalTopTrackIds = personalTopTrackIds,
                                 playStatsPeriod = playStatsPeriod,
                                 offlineCount = offlineIds.size,
@@ -4157,6 +4163,7 @@ fun PlatterRoot(
                     },
                     onToggleHolidayTheme = { app.preferences.setHolidayThemeEnabled(it) },
                     onToggleMoodEffects = { app.preferences.setMoodBackgroundEffectsEnabled(it) },
+                    onToggleLikedHeartsBackground = { app.preferences.setLikedHeartsBackgroundEnabled(it) },
                     onOpenHolidayRecap = {
                         showSettings = false
                         recapPeriod = PlayStatsPeriod.YEAR
@@ -4880,16 +4887,12 @@ fun PlatterRoot(
                     app.playbackController.cancelSleepTimer()
                 },
                 onShareTrackToFriend = { target -> shareChatAttachment = target.toChatAttachment() },
-                onOpenShareSheet = if (!liveMenuTrack.id.startsWith("local_")) {
-                    {
-                        activeMenuTrack = null
-                        activeMenuFromDisc = false
-                        discMenuFlipProgressState.floatValue = 0f
-                        activeMenuRemoveAction = null
-                        shareChatAttachment = liveMenuTrack.toChatAttachment()
-                    }
-                } else {
-                    null
+                onOpenShareSheet = {
+                    activeMenuTrack = null
+                    activeMenuFromDisc = false
+                    discMenuFlipProgressState.floatValue = 0f
+                    activeMenuRemoveAction = null
+                    songShareCardTarget = liveMenuTrack
                 },
                 commentsCount = friendsState.trackCommentsByTrackId[liveMenuTrack.id].orEmpty().size,
                 onOpenComments = if (!liveMenuTrack.id.startsWith("local_") && isAuthenticated) {
@@ -4964,6 +4967,26 @@ fun PlatterRoot(
                     isLoading = displayLoading,
                     onRetry = { modalReloadSeq++ },
                     onDismiss = { fullLyricsModalTrack = null },
+                )
+            }
+        }
+
+        songShareCardTarget?.let { target ->
+            val isCurrent = playerState.currentTrack?.id == target.id
+            var fetchedLyrics by remember(target.id) { mutableStateOf<LyricsResult>(LyricsResult.Unavailable) }
+            LaunchedEffect(target.id, isCurrent) {
+                if (!isCurrent && !target.id.startsWith("local_")) {
+                    fetchedLyrics = runUiCatching { app.repository.fetchLyrics(target.id) }
+                        .getOrDefault(LyricsResult.Unavailable)
+                }
+            }
+            val cardLyrics = if (isCurrent) playerState.lyricsResult else fetchedLyrics
+            Box(modifier = Modifier.fillMaxSize().zIndex(44f)) {
+                LyricsShareSheet(
+                    track = target,
+                    lyricsResult = cardLyrics,
+                    initialMode = ShareCardMode.SONG,
+                    onDismiss = { songShareCardTarget = null },
                 )
             }
         }
@@ -5785,6 +5808,7 @@ private fun PlatterSettingsOverlay(
     onOpenRecap: () -> Unit,
     onToggleHolidayTheme: (Boolean) -> Unit,
     onToggleMoodEffects: (Boolean) -> Unit,
+    onToggleLikedHeartsBackground: (Boolean) -> Unit,
     onOpenHolidayRecap: () -> Unit,
     onReplayHolidayBlizzard: () -> Unit,
     onLoggedOut: () -> Unit,
@@ -5832,6 +5856,7 @@ private fun PlatterSettingsOverlay(
                 onOpenRecap = onOpenRecap,
                 onToggleHolidayTheme = onToggleHolidayTheme,
                 onToggleMoodEffects = onToggleMoodEffects,
+                onToggleLikedHeartsBackground = onToggleLikedHeartsBackground,
                 onOpenHolidayRecap = onOpenHolidayRecap,
                 onReplayHolidayBlizzard = onReplayHolidayBlizzard,
                 onToggleCoverAccent = { app.preferences.setCoverAccentEnabled(it) },

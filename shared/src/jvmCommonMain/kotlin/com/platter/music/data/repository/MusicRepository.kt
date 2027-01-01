@@ -2775,6 +2775,9 @@ class MusicRepository(
 
     fun getCachedGroqMood(trackId: String): com.platter.music.domain.model.TrackMoodResult? = groqMoodCache[trackId]
 
+    fun snapshotCachedGroqMoods(): Map<String, com.platter.music.domain.model.TrackMood> =
+        groqMoodCache.entries.associate { (k, v) -> k to v.mood }
+
     suspend fun resolveTrackMood(
         track: Track,
         lyricsSnippet: String,

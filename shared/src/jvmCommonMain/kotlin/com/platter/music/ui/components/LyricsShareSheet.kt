@@ -1,19 +1,22 @@
 package com.platter.music.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,8 +24,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -40,11 +42,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -74,12 +76,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -87,15 +94,23 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import com.platter.music.domain.model.LyricsResult
@@ -111,14 +126,15 @@ import com.platter.music.ui.theme.glassSheetScrimColor
 import com.platter.music.ui.theme.liquidGlass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal const val MAX_SHARE_LYRIC_LINES = 8
 
-private const val BG_COVER_GRADIENT = 0
-private const val BG_OBSIDIAN = 1
-private const val BG_SOFT_LIGHT = 2
-private const val BG_BLURRED_COVER = 3
+private const val BG_BLURRED_COVER = 0
+private const val BG_COVER_GRADIENT = 1
+private const val BG_OBSIDIAN = 2
+private const val BG_SOFT_LIGHT = 3
 private const val BG_SUNSET = 4
 private const val BG_OCEAN = 5
 private const val BG_VIOLET = 6
@@ -126,12 +142,12 @@ private const val BG_EMERALD = 7
 private const val BG_CUSTOM_PHOTO = 8
 
 private enum class LyricsShareStep { SELECT, PREVIEW }
-private enum class ShareCardMode { SONG, LYRICS }
+internal enum class ShareCardMode { SONG, LYRICS }
 private enum class CustomizerTab { BACKGROUND, STICKERS, STYLE }
 private enum class ShareFontSize(val label: String, val spValue: Float, val lineHeightValue: Float) {
-    SMALL("S", 17f, 23f),
-    MEDIUM("M", 21f, 28f),
-    LARGE("L", 25f, 32f),
+    SMALL("S", 16f, 21f),
+    MEDIUM("M", 19.5f, 25f),
+    LARGE("L", 23f, 29f),
 }
 
 @Immutable
@@ -150,9 +166,8 @@ private data class CardBgSwatch(
 )
 
 private val LYRICS_SHARE_STICKERS = listOf(
-    "✨", "🔥", "❤️", "💖", "🌙", "🌸",
-    "💫", "🎵", "🎧", "☁️", "🦋", "🌈",
-    "💎", "⚡", "🍃", "🪩", "🥹", "💯",
+    "✨", "🔥", "❤️", "💖", "🌙", "🌸", "💫", "🎵",
+    "🎧", "☁️", "🦋", "🌈", "💎", "⚡", "🪩", "💯",
 )
 
 internal fun extractShareableLyricLines(lyricsResult: LyricsResult): List<String> = when (lyricsResult) {
@@ -181,6 +196,17 @@ internal fun formatSelectedLyricsQuote(
     selected: Set<Int>,
 ): String = selected.sorted().mapNotNull { lines.getOrNull(it) }.joinToString("\n")
 
+internal fun mapRootDropToCardFraction(
+    dropInRoot: Offset,
+    cardBoundsInRoot: Rect,
+): Pair<Float, Float>? {
+    if (cardBoundsInRoot.width <= 1f || cardBoundsInRoot.height <= 1f) return null
+    if (!cardBoundsInRoot.contains(dropInRoot)) return null
+    val fx = ((dropInRoot.x - cardBoundsInRoot.left) / cardBoundsInRoot.width).coerceIn(0.06f, 0.94f)
+    val fy = ((dropInRoot.y - cardBoundsInRoot.top) / cardBoundsInRoot.height).coerceIn(0.06f, 0.94f)
+    return fx to fy
+}
+
 internal fun formatLyricsCardFileName(
     track: Track,
     timestampSec: Long = System.currentTimeMillis() / 1000L,
@@ -194,11 +220,11 @@ internal fun formatLyricsCardFileName(
     return "platter_lyrics_${slug}_$timestampSec.png"
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LyricsShareSheet(
     track: Track,
     lyricsResult: LyricsResult,
+    initialMode: ShareCardMode = ShareCardMode.LYRICS,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -206,17 +232,27 @@ internal fun LyricsShareSheet(
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     val lines = remember(lyricsResult) { extractShareableLyricLines(lyricsResult) }
-    var step by remember(track.id, lyricsResult) { mutableStateOf(LyricsShareStep.SELECT) }
-    var selectedIndices by remember(track.id, lyricsResult) {
+    val hasLyrics = lines.isNotEmpty()
+    val startInLyrics = initialMode == ShareCardMode.LYRICS && hasLyrics
+
+    var step by remember(track.id) {
+        mutableStateOf(if (startInLyrics) LyricsShareStep.SELECT else LyricsShareStep.PREVIEW)
+    }
+    var selectedIndices by remember(track.id, lines) {
         mutableStateOf(
             if (lines.isNotEmpty()) (0 until minOf(3, lines.size)).toSet() else emptySet(),
         )
     }
-    var cardMode by remember(track.id) { mutableStateOf(ShareCardMode.LYRICS) }
+    var cardMode by remember(track.id) {
+        mutableStateOf(if (startInLyrics) ShareCardMode.LYRICS else ShareCardMode.SONG)
+    }
     var activeTab by remember { mutableStateOf(CustomizerTab.BACKGROUND) }
-    var bgPreset by remember(track.id) { mutableIntStateOf(BG_COVER_GRADIENT) }
+    var bgPreset by remember(track.id) {
+        mutableIntStateOf(if (track.coverUrl(200) != null) BG_BLURRED_COVER else BG_COVER_GRADIENT)
+    }
     var customPhotoBytes by remember(track.id) { mutableStateOf<ByteArray?>(null) }
     var photoDim by remember { mutableFloatStateOf(0.36f) }
     var textAlign by remember { mutableStateOf(TextAlign.Start) }
@@ -226,6 +262,12 @@ internal fun LyricsShareSheet(
     var isExporting by remember { mutableStateOf(false) }
     var isCapturingCard by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    // Root-coordinate drag state for dragging stickers directly from the bottom tray onto the card.
+    var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var cardBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var draggingTrayEmoji by remember { mutableStateOf<String?>(null) }
+    var dragFingerInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val openAnim = remember { Animatable(0f) }
     var isExiting by remember { mutableStateOf(false) }
@@ -241,7 +283,7 @@ internal fun LyricsShareSheet(
     }
 
     PlatformBackHandler {
-        if (step == LyricsShareStep.PREVIEW) {
+        if (step == LyricsShareStep.PREVIEW && startInLyrics) {
             step = LyricsShareStep.SELECT
         } else {
             triggerDismiss()
@@ -254,19 +296,20 @@ internal fun LyricsShareSheet(
     }
     LaunchedEffect(statusMessage) {
         if (statusMessage != null) {
-            delay(2600L)
+            delay(2400L)
             statusMessage = null
         }
     }
 
+    // Order requested: custom upload first (separate leading button), then track cover, then auto-detected gradient, then presets.
     val swatches = remember(colorScheme.primary, colorScheme.secondary) {
         val pri = colorScheme.primary
         val sec = colorScheme.secondary
         listOf(
+            CardBgSwatch(BG_BLURRED_COVER, listOf(lerp(pri, Color(0xFF181A22), 0.45f), Color(0xFF0F1117)), isLight = false),
             CardBgSwatch(BG_COVER_GRADIENT, listOf(lerp(pri, Color(0xFF151822), 0.34f), lerp(sec, Color(0xFF0C0E14), 0.56f)), isLight = pri.luminance() > 0.62f),
             CardBgSwatch(BG_OBSIDIAN, listOf(Color(0xFF23252C), Color(0xFF111216)), isLight = false),
             CardBgSwatch(BG_SOFT_LIGHT, listOf(Color(0xFFF3F4F6), Color(0xFFDCDFE5)), isLight = true),
-            CardBgSwatch(BG_BLURRED_COVER, listOf(lerp(pri, Color(0xFF181A22), 0.45f), Color(0xFF0F1117)), isLight = false),
             CardBgSwatch(BG_SUNSET, listOf(Color(0xFFB43C54), Color(0xFF531D3F)), isLight = false),
             CardBgSwatch(BG_OCEAN, listOf(Color(0xFF1E4E79), Color(0xFF0C223A)), isLight = false),
             CardBgSwatch(BG_VIOLET, listOf(Color(0xFF5B3B96), Color(0xFF23173E)), isLight = false),
@@ -297,14 +340,14 @@ internal fun LyricsShareSheet(
     }
 
     val baseScrim = glassSheetScrimColor(deckColors.isDark)
-    val sheetShape = RoundedCornerShape(26.dp)
-    val selectScroll = remember { androidx.compose.foundation.lazy.LazyListState() }
+    val selectScroll = remember { LazyListState() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords -> rootOriginInRoot = coords.positionInRoot() }
             .graphicsLayer { alpha = openAnim.value.coerceIn(0f, 1f) }
-            .background(baseScrim.copy(alpha = 0.88f))
+            .background(baseScrim.copy(alpha = 0.90f))
             .clickable(
                 enabled = !isExiting,
                 interactionSource = remember { MutableInteractionSource() },
@@ -316,28 +359,28 @@ internal fun LyricsShareSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 540.dp)
+                .widthIn(max = 520.dp)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .displayCutoutPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top bar
+            // Compact top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .height(40.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.08f))
                         .border(0.8.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                         .clickable {
-                            if (step == LyricsShareStep.PREVIEW) step = LyricsShareStep.SELECT else triggerDismiss()
+                            if (step == LyricsShareStep.PREVIEW && startInLyrics) step = LyricsShareStep.SELECT else triggerDismiss()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -345,7 +388,7 @@ internal fun LyricsShareSheet(
                         imageVector = if (uiActions.isDesktop && step == LyricsShareStep.SELECT) Icons.Rounded.Close else Icons.Rounded.KeyboardArrowDown,
                         contentDescription = strings.close,
                         tint = colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
 
@@ -355,7 +398,7 @@ internal fun LyricsShareSheet(
                 ) {
                     Text(
                         text = if (step == LyricsShareStep.SELECT) strings.lyricsShareSelectTitle else strings.lyricsShareAction,
-                        fontSize = 15.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.onSurface,
                         maxLines = 1,
@@ -364,25 +407,25 @@ internal fun LyricsShareSheet(
                     if (step == LyricsShareStep.SELECT) {
                         Text(
                             text = strings.lyricsLinesSelectedCount(selectedIndices.size, MAX_SHARE_LYRIC_LINES),
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.size(38.dp))
+                Spacer(modifier = Modifier.size(36.dp))
             }
 
             AnimatedContent(
                 targetState = step,
                 transitionSpec = {
                     if (targetState == LyricsShareStep.PREVIEW) {
-                        (slideInHorizontally { it / 4 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally { -it / 4 } + fadeOut(tween(180)))
+                        (slideInHorizontally { it / 4 } + fadeIn(tween(200))) togetherWith
+                            (slideOutHorizontally { -it / 4 } + fadeOut(tween(160)))
                     } else {
-                        (slideInHorizontally { -it / 4 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally { it / 4 } + fadeOut(tween(180)))
+                        (slideInHorizontally { -it / 4 } + fadeIn(tween(200))) togetherWith
+                            (slideOutHorizontally { it / 4 } + fadeOut(tween(160)))
                     }
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -395,21 +438,13 @@ internal fun LyricsShareSheet(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true),
-                            contentPadding = PaddingValues(top = 6.dp, bottom = 84.dp),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 78.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             itemsIndexed(lines, key = { idx, _ -> idx }) { idx, line ->
                                 val isSelected = idx in selectedIndices
-                                val pillBg = if (isSelected) {
-                                    Color.White.copy(alpha = 0.96f)
-                                } else {
-                                    Color.White.copy(alpha = 0.08f)
-                                }
-                                val pillFg = if (isSelected) {
-                                    Color(0xFF14161A)
-                                } else {
-                                    Color.White.copy(alpha = 0.72f)
-                                }
+                                val pillBg = if (isSelected) Color.White.copy(alpha = 0.96f) else Color.White.copy(alpha = 0.08f)
+                                val pillFg = if (isSelected) Color(0xFF14161A) else Color.White.copy(alpha = 0.72f)
                                 val pillBorder = if (isSelected) {
                                     BorderStroke(1.dp, Color.White)
                                 } else {
@@ -428,22 +463,21 @@ internal fun LyricsShareSheet(
                                 ) {
                                     Text(
                                         text = line,
-                                        fontSize = 18.sp,
-                                        lineHeight = 23.sp,
+                                        fontSize = 17.sp,
+                                        lineHeight = 22.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = pillFg,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
                                     )
                                 }
                             }
                         }
 
-                        // Continue pill
                         val canContinue = selectedIndices.isNotEmpty()
                         Surface(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 10.dp)
+                                .padding(bottom = 8.dp)
                                 .clip(CircleShape)
                                 .clickable(enabled = canContinue) {
                                     cardMode = ShareCardMode.LYRICS
@@ -455,145 +489,204 @@ internal fun LyricsShareSheet(
                         ) {
                             Text(
                                 text = strings.lyricsShareContinue,
-                                fontSize = 15.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (canContinue) Color(0xFF14161A) else Color.White.copy(alpha = 0.55f),
-                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 11.dp),
                             )
                         }
                     }
                 } else {
+                    // Zero-scroll layout: card flexibly occupies remaining height while controls stay pinned cleanly below.
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Captured Share Card Preview
-                        LyricsShareCardCanvas(
-                            track = track,
-                            quote = quote,
-                            cardMode = cardMode,
-                            bgPreset = bgPreset,
-                            swatch = activeSwatch,
-                            useLightText = useLightCardText,
-                            customPhotoBytes = customPhotoBytes,
-                            photoDim = photoDim,
-                            textAlign = textAlign,
-                            fontSize = fontSize,
-                            stickers = stickers,
-                            isCapturing = isCapturingCard,
-                            onMoveSticker = { id, newX, newY ->
-                                stickers = stickers.map {
-                                    if (it.id == id) it.copy(xFrac = newX.coerceIn(0.06f, 0.94f), yFrac = newY.coerceIn(0.06f, 0.94f)) else it
-                                }
-                            },
+                        BoxWithConstraints(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .widthIn(max = 336.dp)
-                                .drawWithContent {
-                                    cardLayer.record {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                    drawLayer(cardLayer)
-                                },
-                        )
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Song | Lyrics segmented toggle
-                        Row(
-                            modifier = Modifier
-                                .width(236.dp)
-                                .height(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                                .padding(3.dp),
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            listOf(
-                                ShareCardMode.SONG to strings.lyricsShareModeSong,
-                                ShareCardMode.LYRICS to strings.lyricsShareModeLyrics,
-                            ).forEach { (mode, label) ->
-                                val selected = cardMode == mode
-                                Box(
+                            val cardMaxH = (maxHeight - 4.dp).coerceAtLeast(180.dp)
+                            val cardMaxW = minOf(maxWidth - 16.dp, 322.dp)
+                            LyricsShareCardCanvas(
+                                track = track,
+                                quote = quote,
+                                cardMode = cardMode,
+                                bgPreset = bgPreset,
+                                swatch = activeSwatch,
+                                useLightText = useLightCardText,
+                                customPhotoBytes = customPhotoBytes,
+                                photoDim = photoDim,
+                                textAlign = textAlign,
+                                fontSize = fontSize,
+                                maxCardHeight = cardMaxH,
+                                stickers = stickers,
+                                isCapturing = isCapturingCard,
+                                isDropTargetActive = draggingTrayEmoji != null &&
+                                    cardBoundsInRoot?.contains(dragFingerInRoot) == true,
+                                onMoveSticker = { id, newX, newY ->
+                                    stickers = stickers.map {
+                                        if (it.id == id) it.copy(xFrac = newX, yFrac = newY) else it
+                                    }
+                                },
+                                onReleaseSticker = { id ->
+                                    val st = stickers.firstOrNull { it.id == id }
+                                    if (st != null) {
+                                        if (st.xFrac < -0.10f || st.xFrac > 1.10f || st.yFrac < -0.10f || st.yFrac > 1.10f) {
+                                            stickers = stickers.filterNot { it.id == id }
+                                        } else {
+                                            stickers = stickers.map {
+                                                if (it.id == id) {
+                                                    it.copy(
+                                                        xFrac = it.xFrac.coerceIn(0.06f, 0.94f),
+                                                        yFrac = it.yFrac.coerceIn(0.06f, 0.94f),
+                                                    )
+                                                } else {
+                                                    it
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .widthIn(max = cardMaxW)
+                                    .heightIn(max = cardMaxH)
+                                    .onGloballyPositioned { coords ->
+                                        cardBoundsInRoot = coords.boundsInRoot()
+                                    }
+                                    .drawWithContent {
+                                        cardLayer.record {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        drawLayer(cardLayer)
+                                    },
+                            )
+
+                            if (statusMessage != null) {
+                                Surface(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(CircleShape)
-                                        .background(if (selected) Color.White else Color.Transparent)
-                                        .clickable { cardMode = mode },
-                                    contentAlignment = Alignment.Center,
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 6.dp),
+                                    shape = CircleShape,
+                                    color = Color(0xDD14161A),
+                                    border = BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.65f)),
                                 ) {
                                     Text(
-                                        text = label,
-                                        fontSize = 13.5.sp,
+                                        text = statusMessage.orEmpty(),
+                                        fontSize = 11.5.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Compact single row: Song | Lyrics toggle + Edit lyrics
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hasLyrics) {
+                                Row(
+                                    modifier = Modifier
+                                        .width(184.dp)
+                                        .height(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                        .padding(2.5.dp),
+                                ) {
+                                    listOf(
+                                        ShareCardMode.SONG to strings.lyricsShareModeSong,
+                                        ShareCardMode.LYRICS to strings.lyricsShareModeLyrics,
+                                    ).forEach { (mode, label) ->
+                                        val selected = cardMode == mode
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clip(CircleShape)
+                                                .background(if (selected) Color.White else Color.Transparent)
+                                                .clickable {
+                                                    cardMode = mode
+                                                    if (mode == ShareCardMode.LYRICS && selectedIndices.isEmpty()) {
+                                                        selectedIndices = (0 until minOf(3, lines.size)).toSet()
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 12.5.sp,
+                                                lineHeight = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (selected) Color(0xFF14161A) else colorScheme.onSurface,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (cardMode == ShareCardMode.LYRICS && hasLyrics) {
+                                Row(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                        .clickable { step = LyricsShareStep.SELECT }
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSurface,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = strings.lyricsShareEditAction,
+                                        fontSize = 12.sp,
+                                        lineHeight = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (selected) Color(0xFF14161A) else colorScheme.onSurface,
+                                        color = colorScheme.onSurface,
                                         maxLines = 1,
                                     )
                                 }
                             }
                         }
 
-                        if (cardMode == ShareCardMode.LYRICS) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                                    .clickable { step = LyricsShareStep.SELECT }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = null,
-                                    tint = colorScheme.onSurface,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = strings.lyricsShareEditAction,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onSurface,
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Customizer glass panel
+                        // Compact glass customizer tray
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .liquidGlass(
-                                    cornerRadius = 22.dp,
+                                    cornerRadius = 20.dp,
                                     isDark = deckColors.isDark,
                                     tint = colorScheme.primary,
                                     strong = false,
                                     useContentBackdrop = false,
                                     blurRadius = 10.dp,
                                     refractionThickness = 10.dp,
-                                    shapeOverride = RoundedCornerShape(22.dp),
+                                    shapeOverride = RoundedCornerShape(20.dp),
                                 ),
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(20.dp),
                             color = Color.White.copy(alpha = 0.07f),
                             border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                // Tabs
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     listOf(
                                         Triple(CustomizerTab.BACKGROUND, Icons.Rounded.AutoAwesome, strings.lyricsShareTabBackground),
@@ -604,6 +697,7 @@ internal fun LyricsShareSheet(
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .height(31.dp)
                                                 .clip(CircleShape)
                                                 .background(if (isTabActive) colorScheme.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
                                                 .border(
@@ -612,7 +706,7 @@ internal fun LyricsShareSheet(
                                                     CircleShape,
                                                 )
                                                 .clickable { activeTab = tab }
-                                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                .padding(horizontal = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center,
                                         ) {
@@ -620,12 +714,13 @@ internal fun LyricsShareSheet(
                                                 imageVector = icon,
                                                 contentDescription = null,
                                                 tint = if (isTabActive) colorScheme.primary else colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(15.dp),
+                                                modifier = Modifier.size(14.dp),
                                             )
-                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = label,
-                                                fontSize = 12.sp,
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = if (isTabActive) colorScheme.onSurface else colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -641,61 +736,60 @@ internal fun LyricsShareSheet(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(9.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            // Custom photo picker chip
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            if (bgPreset == BG_CUSTOM_PHOTO) colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.10f),
-                                                        )
-                                                        .border(
-                                                            if (bgPreset == BG_CUSTOM_PHOTO) 2.2.dp else 1.dp,
-                                                            if (bgPreset == BG_CUSTOM_PHOTO) Color.White else Color.White.copy(alpha = 0.28f),
-                                                            CircleShape,
-                                                        )
-                                                        .clickable {
-                                                            uiActions.pickPlaylistCoverImage { result ->
-                                                                val bytes = result?.getOrNull()
-                                                                if (bytes != null && bytes.isNotEmpty()) {
-                                                                    customPhotoBytes = bytes
-                                                                    bgPreset = BG_CUSTOM_PHOTO
-                                                                }
+                                            // 1. Custom photo upload
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (bgPreset == BG_CUSTOM_PHOTO) colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.10f),
+                                                    )
+                                                    .border(
+                                                        if (bgPreset == BG_CUSTOM_PHOTO) 2.2.dp else 1.dp,
+                                                        if (bgPreset == BG_CUSTOM_PHOTO) Color.White else Color.White.copy(alpha = 0.28f),
+                                                        CircleShape,
+                                                    )
+                                                    .clickable {
+                                                        uiActions.pickPlaylistCoverImage { result ->
+                                                            val bytes = result?.getOrNull()
+                                                            if (bytes != null && bytes.isNotEmpty()) {
+                                                                customPhotoBytes = bytes
+                                                                bgPreset = BG_CUSTOM_PHOTO
                                                             }
-                                                        },
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    if (customPhotoBytes != null && bgPreset == BG_CUSTOM_PHOTO) {
-                                                        AsyncImage(
-                                                            model = customPhotoBytes,
-                                                            contentDescription = strings.lyricsShareCustomPhoto,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                                        )
-                                                    } else {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Image,
-                                                            contentDescription = strings.lyricsShareCustomPhoto,
-                                                            tint = Color.White,
-                                                            modifier = Modifier.size(18.dp),
-                                                        )
-                                                    }
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (customPhotoBytes != null && bgPreset == BG_CUSTOM_PHOTO) {
+                                                    AsyncImage(
+                                                        model = customPhotoBytes,
+                                                        contentDescription = strings.lyricsShareCustomPhoto,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Image,
+                                                        contentDescription = strings.lyricsShareCustomPhoto,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
                                                 }
                                             }
 
+                                            // 2. Track cover -> 3. Auto-detected gradient -> rest
                                             swatches.forEach { sw ->
                                                 val selected = bgPreset == sw.id
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(40.dp)
+                                                        .size(38.dp)
                                                         .clip(CircleShape)
                                                         .background(Brush.linearGradient(sw.colors))
                                                         .border(
-                                                            width = if (selected) 2.4.dp else 1.dp,
+                                                            width = if (selected) 2.3.dp else 1.dp,
                                                             color = if (selected) Color.White else Color.White.copy(alpha = 0.26f),
                                                             shape = CircleShape,
                                                         )
@@ -717,7 +811,7 @@ internal fun LyricsShareSheet(
                                                             imageVector = Icons.Rounded.Check,
                                                             contentDescription = null,
                                                             tint = if (sw.isLight && sw.id != BG_BLURRED_COVER) Color(0xFF14161A) else Color.White,
-                                                            modifier = Modifier.size(18.dp),
+                                                            modifier = Modifier.size(17.dp),
                                                         )
                                                     }
                                                 }
@@ -726,62 +820,87 @@ internal fun LyricsShareSheet(
                                     }
 
                                     CustomizerTab.STICKERS -> {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = strings.lyricsShareStickersHint,
-                                                fontSize = 11.5.sp,
-                                                color = colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            if (stickers.isNotEmpty()) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .clickable { stickers = emptyList() }
-                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.DeleteOutline,
-                                                        contentDescription = null,
-                                                        tint = colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(14.dp),
-                                                    )
-                                                    Text(
-                                                        text = strings.lyricsShareClearStickers,
-                                                        fontSize = 11.5.sp,
-                                                        color = colorScheme.onSurfaceVariant,
-                                                    )
+                                        // 2 compact non-scrolling rows so dragging upward straight onto the card never conflicts with scrolling.
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = strings.lyricsShareStickersHint,
+                                                    fontSize = 11.sp,
+                                                    color = colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (stickers.isNotEmpty()) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .clickable { stickers = emptyList() }
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.DeleteOutline,
+                                                            contentDescription = null,
+                                                            tint = colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(13.dp),
+                                                        )
+                                                        Text(
+                                                            text = strings.lyricsShareClearStickers,
+                                                            fontSize = 11.sp,
+                                                            color = colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
                                                 }
                                             }
-                                        }
-                                        FlowRow(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            LYRICS_SHARE_STICKERS.forEach { emoji ->
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(Color.White.copy(alpha = 0.08f))
-                                                        .clickable {
-                                                            val offsetIdx = stickers.size % 6
-                                                            stickers = stickers + PlacedLyricsSticker(
-                                                                id = nextStickerId++,
-                                                                emoji = emoji,
-                                                                xFrac = (0.76f - offsetIdx * 0.11f).coerceIn(0.18f, 0.86f),
-                                                                yFrac = (0.20f + offsetIdx * 0.12f).coerceIn(0.18f, 0.84f),
-                                                            )
-                                                        },
-                                                    contentAlignment = Alignment.Center,
+                                            val rows = LYRICS_SHARE_STICKERS.chunked(8)
+                                            rows.forEach { rowEmojis ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                                 ) {
-                                                    Text(text = emoji, fontSize = 20.sp)
+                                                    rowEmojis.forEach { emoji ->
+                                                        DraggableTraySticker(
+                                                            emoji = emoji,
+                                                            onDragStart = { startRoot ->
+                                                                draggingTrayEmoji = emoji
+                                                                dragFingerInRoot = startRoot
+                                                            },
+                                                            onDragMove = { curRoot ->
+                                                                dragFingerInRoot = curRoot
+                                                            },
+                                                            onDragEnd = { endRoot ->
+                                                                val bounds = cardBoundsInRoot
+                                                                val mapped = bounds?.let { mapRootDropToCardFraction(endRoot, it) }
+                                                                if (mapped != null) {
+                                                                    stickers = stickers + PlacedLyricsSticker(
+                                                                        id = nextStickerId++,
+                                                                        emoji = emoji,
+                                                                        xFrac = mapped.first,
+                                                                        yFrac = mapped.second,
+                                                                    )
+                                                                }
+                                                                draggingTrayEmoji = null
+                                                            },
+                                                            onDragCancel = {
+                                                                draggingTrayEmoji = null
+                                                            },
+                                                            onTap = {
+                                                                val slot = stickers.size % 6
+                                                                stickers = stickers + PlacedLyricsSticker(
+                                                                    id = nextStickerId++,
+                                                                    emoji = emoji,
+                                                                    xFrac = (0.80f - slot * 0.12f).coerceIn(0.16f, 0.86f),
+                                                                    yFrac = (0.20f + (slot % 3) * 0.24f).coerceIn(0.16f, 0.84f),
+                                                                )
+                                                            },
+                                                            modifier = Modifier.weight(1f),
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -790,7 +909,7 @@ internal fun LyricsShareSheet(
                                     CustomizerTab.STYLE -> {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             listOf(
@@ -802,45 +921,36 @@ internal fun LyricsShareSheet(
                                                 Row(
                                                     modifier = Modifier
                                                         .weight(1f)
+                                                        .height(32.dp)
                                                         .clip(CircleShape)
                                                         .background(if (sel) Color.White else Color.White.copy(alpha = 0.08f))
                                                         .clickable { textAlign = align }
-                                                        .padding(vertical = 8.dp),
+                                                        .padding(horizontal = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.Center,
                                                 ) {
                                                     AlignLinesGlyph(
                                                         centered = align == TextAlign.Center,
                                                         tint = fg,
-                                                        modifier = Modifier.size(15.dp),
+                                                        modifier = Modifier.size(13.dp),
                                                     )
-                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
                                                     Text(
                                                         text = label,
-                                                        fontSize = 12.5.sp,
+                                                        fontSize = 11.5.sp,
+                                                        lineHeight = 13.sp,
                                                         fontWeight = FontWeight.SemiBold,
                                                         color = fg,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                     )
                                                 }
                                             }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Text(
-                                                text = strings.lyricsShareSizeLabel,
-                                                fontSize = 12.sp,
-                                                color = colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.weight(1f),
-                                            )
                                             ShareFontSize.entries.forEach { opt ->
                                                 val sel = fontSize == opt
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(34.dp)
+                                                        .size(32.dp)
                                                         .clip(CircleShape)
                                                         .background(if (sel) Color.White else Color.White.copy(alpha = 0.08f))
                                                         .clickable { fontSize = opt },
@@ -848,7 +958,8 @@ internal fun LyricsShareSheet(
                                                 ) {
                                                     Text(
                                                         text = opt.label,
-                                                        fontSize = 12.5.sp,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 13.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = if (sel) Color(0xFF14161A) else colorScheme.onSurface,
                                                     )
@@ -857,11 +968,16 @@ internal fun LyricsShareSheet(
                                         }
 
                                         if (bgPreset == BG_CUSTOM_PHOTO || bgPreset == BG_BLURRED_COVER) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().height(28.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
                                                 Text(
                                                     text = strings.lyricsShareDimLabel,
-                                                    fontSize = 12.sp,
+                                                    fontSize = 11.sp,
                                                     color = colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
                                                 )
                                                 Slider(
                                                     value = photoDim,
@@ -872,6 +988,7 @@ internal fun LyricsShareSheet(
                                                         activeTrackColor = colorScheme.primary,
                                                         inactiveTrackColor = Color.White.copy(alpha = 0.18f),
                                                     ),
+                                                    modifier = Modifier.weight(1f),
                                                 )
                                             }
                                         }
@@ -880,31 +997,11 @@ internal fun LyricsShareSheet(
                             }
                         }
 
-                        if (statusMessage != null) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = colorScheme.primary.copy(alpha = 0.22f),
-                                border = BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.55f)),
-                            ) {
-                                Text(
-                                    text = statusMessage.orEmpty(),
-                                    fontSize = 12.sp,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Bottom action bar: Copy link | Save | Share
+                        // Compact bottom action bar: Copy link | Save | Share
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 12.dp),
+                                .padding(bottom = 2.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -981,6 +1078,83 @@ internal fun LyricsShareSheet(
                 }
             }
         }
+
+        // Floating sticker ghost while dragging directly from the bottom tray onto the card.
+        val floatingEmoji = draggingTrayEmoji
+        if (floatingEmoji != null) {
+            val halfPx = with(density) { 26.dp.toPx() }
+            val localX = dragFingerInRoot.x - rootOriginInRoot.x - halfPx
+            val localY = dragFingerInRoot.y - rootOriginInRoot.y - halfPx
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .zIndex(20f)
+                    .offset { IntOffset(localX.roundToInt(), localY.roundToInt()) }
+                    .size(52.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = floatingEmoji, fontSize = 36.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DraggableTraySticker(
+    emoji: String,
+    onDragStart: (Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: (Offset) -> Unit,
+    onDragCancel: () -> Unit,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var originInRoot by remember { mutableStateOf(Offset.Zero) }
+    val latestStart by rememberUpdatedState(onDragStart)
+    val latestMove by rememberUpdatedState(onDragMove)
+    val latestEnd by rememberUpdatedState(onDragEnd)
+    val latestCancel by rememberUpdatedState(onDragCancel)
+    val latestTap by rememberUpdatedState(onTap)
+
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .onGloballyPositioned { coords -> originInRoot = coords.positionInRoot() }
+            .pointerInput(emoji) {
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var dragged = false
+                    var lastPos = originInRoot + down.position
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            lastPos = originInRoot + change.position
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            if (!dragged && hypot(change.position.x - down.position.x, change.position.y - down.position.y) > slop) {
+                                dragged = true
+                                latestStart(lastPos)
+                            }
+                            if (dragged) {
+                                change.consume()
+                                latestMove(lastPos)
+                            }
+                        }
+                        if (dragged) latestEnd(lastPos) else latestTap()
+                    } catch (_: Throwable) {
+                        if (dragged) latestCancel()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = emoji, fontSize = 18.sp)
     }
 }
 
@@ -990,9 +1164,9 @@ private fun AlignLinesGlyph(
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    androidx.compose.foundation.Canvas(modifier = modifier) {
-        val sw = size.height * 0.13f
-        val r = androidx.compose.ui.geometry.CornerRadius(sw * 0.5f, sw * 0.5f)
+    Canvas(modifier = modifier) {
+        val sw = size.height * 0.14f
+        val r = CornerRadius(sw * 0.5f, sw * 0.5f)
         val widths = floatArrayOf(1f, 0.66f, 0.86f)
         val ys = floatArrayOf(0.20f, 0.50f, 0.80f)
         for (i in 0..2) {
@@ -1000,8 +1174,8 @@ private fun AlignLinesGlyph(
             val x = if (centered) (size.width - w) * 0.5f else 0f
             drawRoundRect(
                 color = tint,
-                topLeft = androidx.compose.ui.geometry.Offset(x, size.height * ys[i] - sw * 0.5f),
-                size = androidx.compose.ui.geometry.Size(w, sw),
+                topLeft = Offset(x, size.height * ys[i] - sw * 0.5f),
+                size = Size(w, sw),
                 cornerRadius = r,
             )
         }
@@ -1010,7 +1184,7 @@ private fun AlignLinesGlyph(
 
 @Composable
 private fun ShareActionButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     containerColor: Color,
     contentColor: Color,
@@ -1020,16 +1194,16 @@ private fun ShareActionButton(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
-            .widthIn(min = 76.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .widthIn(min = 74.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(50.dp)
+                .size(44.dp)
                 .clip(CircleShape)
                 .background(containerColor)
                 .border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape),
@@ -1037,7 +1211,7 @@ private fun ShareActionButton(
         ) {
             if (isBusy) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                     color = contentColor,
                     strokeWidth = 2.dp,
                 )
@@ -1046,13 +1220,14 @@ private fun ShareActionButton(
                     imageVector = icon,
                     contentDescription = label,
                     tint = contentColor,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
         Text(
             text = label,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
+            lineHeight = 12.sp,
             fontWeight = FontWeight.Medium,
             color = Color.White.copy(alpha = 0.88f),
             maxLines = 1,
@@ -1072,33 +1247,41 @@ private fun LyricsShareCardCanvas(
     photoDim: Float,
     textAlign: TextAlign,
     fontSize: ShareFontSize,
+    maxCardHeight: Dp,
     stickers: List<PlacedLyricsSticker>,
     isCapturing: Boolean,
+    isDropTargetActive: Boolean,
     onMoveSticker: (id: Int, xFrac: Float, yFrac: Float) -> Unit,
+    onReleaseSticker: (id: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalPlatterStrings.current
     val context = LocalPlatformContext.current
     val density = LocalDensity.current
     val fgPrimary = if (useLightText) Color.White else Color(0xFF14161A)
-    val fgMuted = if (useLightText) Color.White.copy(alpha = 0.74f) else Color(0xFF14161A).copy(alpha = 0.68f)
-    val cardShape = RoundedCornerShape(24.dp)
+    val fgMuted = if (useLightText) Color.White.copy(alpha = 0.76f) else Color(0xFF14161A).copy(alpha = 0.68f)
+    val cardShape = RoundedCornerShape(22.dp)
+    var cardSizePx by remember { mutableStateOf(IntSize(1, 1)) }
+
+    val borderStroke = when {
+        isDropTargetActive && !isCapturing -> BorderStroke(2.dp, Color.White.copy(alpha = 0.90f))
+        else -> BorderStroke(1.dp, if (useLightText) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f))
+    }
 
     Surface(
-        modifier = modifier.clip(cardShape),
+        modifier = modifier
+            .clip(cardShape)
+            .onSizeChanged { cardSizePx = it },
         shape = cardShape,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, if (useLightText) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)),
-        shadowElevation = if (isCapturing) 0.dp else 18.dp,
+        border = borderStroke,
+        shadowElevation = if (isCapturing) 0.dp else 14.dp,
     ) {
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Brush.linearGradient(swatch.colors)),
         ) {
-            val cardW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-            val cardH = constraints.maxHeight.toFloat().takeIf { it > 1f } ?: cardW
-
             if (bgPreset == BG_CUSTOM_PHOTO && customPhotoBytes != null) {
                 AsyncImage(
                     model = customPhotoBytes,
@@ -1132,20 +1315,21 @@ private fun LyricsShareCardCanvas(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = 18.dp, vertical = 15.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (cardMode == ShareCardMode.SONG) {
+                    val coverCap = (maxCardHeight - 130.dp).coerceIn(108.dp, 224.dp)
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = if (textAlign == TextAlign.Center) Alignment.CenterHorizontally else Alignment.Start,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.76f)
+                                .size(coverCap)
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(fgPrimary.copy(alpha = 0.08f))
                                 .align(Alignment.CenterHorizontally),
                             contentAlignment = Alignment.Center,
@@ -1154,7 +1338,7 @@ private fun LyricsShareCardCanvas(
                                 imageVector = Icons.Rounded.Album,
                                 contentDescription = null,
                                 tint = fgMuted.copy(alpha = 0.45f),
-                                modifier = Modifier.size(56.dp),
+                                modifier = Modifier.size(50.dp),
                             )
                             track.coverUrl(600)?.let { url ->
                                 AsyncImage(
@@ -1171,7 +1355,8 @@ private fun LyricsShareCardCanvas(
                         ) {
                             Text(
                                 text = track.title,
-                                fontSize = 21.sp,
+                                fontSize = 19.sp,
+                                lineHeight = 23.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = fgPrimary,
                                 textAlign = textAlign,
@@ -1179,10 +1364,11 @@ private fun LyricsShareCardCanvas(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (track.artists.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(3.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "${strings.lyricsShareSongSubtitlePrefix} · ${track.artists}",
-                                    fontSize = 13.5.sp,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 15.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = fgMuted,
                                     textAlign = textAlign,
@@ -1193,15 +1379,14 @@ private fun LyricsShareCardCanvas(
                         }
                     }
                 } else {
-                    // Header row: mini cover + title + "Song · Artist"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(fgPrimary.copy(alpha = 0.12f)),
                             contentAlignment = Alignment.Center,
@@ -1210,7 +1395,7 @@ private fun LyricsShareCardCanvas(
                                 imageVector = Icons.Rounded.Album,
                                 contentDescription = null,
                                 tint = fgMuted.copy(alpha = 0.55f),
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                             track.coverUrl(200)?.let { url ->
                                 AsyncImage(
@@ -1224,7 +1409,8 @@ private fun LyricsShareCardCanvas(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = track.title,
-                                fontSize = 14.5.sp,
+                                fontSize = 14.sp,
+                                lineHeight = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = fgPrimary,
                                 maxLines = 1,
@@ -1237,7 +1423,8 @@ private fun LyricsShareCardCanvas(
                             }
                             Text(
                                 text = sub,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = fgMuted,
                                 maxLines = 1,
@@ -1246,7 +1433,6 @@ private fun LyricsShareCardCanvas(
                         }
                     }
 
-                    // Bold lyrics quote
                     Text(
                         text = quote,
                         fontSize = fontSize.spValue.sp,
@@ -1254,26 +1440,26 @@ private fun LyricsShareCardCanvas(
                         fontWeight = FontWeight.ExtraBold,
                         color = fgPrimary,
                         textAlign = textAlign,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
+                        maxLines = 8,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
-                // Subtle Platter branding footer
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Album,
                         contentDescription = null,
                         tint = fgPrimary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(15.dp),
                     )
                     Text(
                         text = "Platter",
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 13.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.3.sp,
                         color = fgPrimary.copy(alpha = 0.85f),
@@ -1281,24 +1467,37 @@ private fun LyricsShareCardCanvas(
                 }
             }
 
-            // Draggable sticker layer inside card bounds
+            // Draggable stickers layer using live remembered state & actual laid-out cardSizePx.
             val stickerSizePx = with(density) { 42.dp.toPx() }
             stickers.forEach { st ->
+                val latestSt by rememberUpdatedState(st)
+                val latestSize by rememberUpdatedState(cardSizePx)
+                val latestMove by rememberUpdatedState(onMoveSticker)
+                val latestRelease by rememberUpdatedState(onReleaseSticker)
                 Box(
                     modifier = Modifier
                         .offset {
+                            val cw = cardSizePx.width.coerceAtLeast(1)
+                            val ch = cardSizePx.height.coerceAtLeast(1)
                             IntOffset(
-                                x = (st.xFrac * cardW - stickerSizePx * 0.5f).roundToInt(),
-                                y = (st.yFrac * cardH - stickerSizePx * 0.5f).roundToInt(),
+                                x = (st.xFrac * cw - stickerSizePx * 0.5f).roundToInt(),
+                                y = (st.yFrac * ch - stickerSizePx * 0.5f).roundToInt(),
                             )
                         }
                         .size(42.dp)
-                        .pointerInput(st.id, cardW, cardH) {
-                            detectDragGestures { change, dragAmount ->
+                        .pointerInput(st.id) {
+                            detectDragGestures(
+                                onDragEnd = { latestRelease(latestSt.id) },
+                                onDragCancel = { latestRelease(latestSt.id) },
+                            ) { change, dragAmount ->
                                 change.consume()
-                                val nx = st.xFrac + dragAmount.x / cardW
-                                val ny = st.yFrac + dragAmount.y / cardH
-                                onMoveSticker(st.id, nx, ny)
+                                val cw = latestSize.width.toFloat().coerceAtLeast(1f)
+                                val ch = latestSize.height.toFloat().coerceAtLeast(1f)
+                                latestMove(
+                                    latestSt.id,
+                                    latestSt.xFrac + dragAmount.x / cw,
+                                    latestSt.yFrac + dragAmount.y / ch,
+                                )
                             }
                         },
                     contentAlignment = Alignment.Center,

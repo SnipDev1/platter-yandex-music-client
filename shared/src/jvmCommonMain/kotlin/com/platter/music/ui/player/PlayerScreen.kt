@@ -290,6 +290,7 @@ fun PlayerScreen(
     hapticsEnabled: Boolean,
     tiltLightingEnabled: Boolean = true,
     bpmDiscSpeedEnabled: Boolean = true,
+    likedHeartsBackgroundEnabled: Boolean = false,
     likedTrackIds: Set<String>,
     personalTopTrackIds: Set<String> = emptySet(),
     playScores: Map<String, Int> = emptyMap(),
@@ -905,7 +906,10 @@ fun PlayerScreen(
         val isLandscape = maxWidth > maxHeight && maxWidth >= 520.dp
         val compactLandscape = isLandscape && maxHeight < 430.dp
 
-        if (isTrackLiked) {
+        val moodState = LocalMoodEffectsState.current
+        val loveMoodRecognizing = moodState?.active == true &&
+            moodState.targetMood() == com.platter.music.domain.model.TrackMood.TENDER_BLOSSOM
+        if (isTrackLiked && likedHeartsBackgroundEnabled && !loveMoodRecognizing) {
             FloatingHeartsOverlay(
                 modifier = Modifier.fillMaxSize(),
                 heartCount = if (isLandscape) 10 else 8,

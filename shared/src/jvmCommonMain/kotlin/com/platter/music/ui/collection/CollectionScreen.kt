@@ -257,6 +257,7 @@ fun CollectionScreen(
     likedAlbumIds: Set<String>,
     listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot.EMPTY,
     statsTracksById: Map<String, Track> = emptyMap(),
+    topMoods: List<com.platter.music.domain.model.MoodStatEntry> = emptyList(),
     personalTopTrackIds: Set<String> = emptySet(),
     playStatsPeriod: PlayStatsPeriod = PlayStatsPeriod.YEAR,
     offlineCount: Int,
@@ -945,6 +946,15 @@ fun CollectionScreen(
                             showAllTopAlbumsSheet = true
                         }
                     },
+                )
+            }
+        }
+
+        if (topMoods.isNotEmpty()) {
+            item(key = "top_mood_section", contentType = "topMoodSection") {
+                com.platter.music.ui.components.TopMoodSection(
+                    moods = topMoods,
+                    period = playStatsPeriod,
                 )
             }
         }

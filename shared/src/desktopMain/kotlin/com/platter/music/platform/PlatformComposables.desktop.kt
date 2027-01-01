@@ -2424,3 +2424,25 @@ actual fun androidx.compose.ui.graphics.ImageBitmap.encodeToPngBytes(): ByteArra
         out.toByteArray()
     }
 }.getOrNull()
+
+actual fun createArgbImageBitmap(width: Int, height: Int, pixels: IntArray): androidx.compose.ui.graphics.ImageBitmap {
+    val bmp = org.jetbrains.skia.Bitmap()
+    val info = org.jetbrains.skia.ImageInfo(
+        width,
+        height,
+        org.jetbrains.skia.ColorType.BGRA_8888,
+        org.jetbrains.skia.ColorAlphaType.UNPREMUL,
+    )
+    bmp.allocPixels(info)
+    // Skia BGRA_8888 little-endian bytes match packed ARGB_8888 Ints (B, G, R, A).
+    val bytes = java.nio.ByteBuffer.allocate(pixels.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    bytes.asIntBuffer().put(pixels)
+    bmp.installPixels(info, bytes.array(), width * 4)
+    val img = org.jetbrains.skia.Image.makeFromBitmap(bmp)
+    return try {
+        img.toComposeImageBitmap()
+    } finally {
+        img.close()
+        bmp.close()
+    }
+}

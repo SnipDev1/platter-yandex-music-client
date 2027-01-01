@@ -432,6 +432,7 @@ fun DiscBackTrackMenu(
                         Text(
                             text = if (isDisliked) strings.dislikedAction else strings.dislikeAction,
                             fontSize = 10.sp,
+                            lineHeight = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = if (isDisliked) colorScheme.error else colorScheme.onSurface,
                             maxLines = 1,
@@ -884,6 +885,7 @@ private fun DiscQuickActionTile(
             Text(
                 text = label,
                 fontSize = 10.sp,
+                lineHeight = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = tint,
                 maxLines = 1,

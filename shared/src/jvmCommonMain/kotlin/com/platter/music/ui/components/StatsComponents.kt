@@ -862,6 +862,112 @@ private fun TrackDetailPill(
  * with quick entry into the full Listening Recap.
  */
 @Composable
+fun TopMoodSection(
+    moods: List<com.platter.music.domain.model.MoodStatEntry>,
+    period: PlayStatsPeriod,
+) {
+    if (moods.isEmpty()) return
+    val colorScheme = MaterialTheme.colorScheme
+    val deckColors = LocalPlatterDeckColors.current
+    val strings = LocalPlatterStrings.current
+    val primaryMood = moods.first()
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                cornerRadius = 26.dp,
+                isDark = deckColors.isDark,
+                tint = colorScheme.primary,
+                strong = false,
+                useContentBackdrop = false,
+                blurRadius = 0.dp,
+                refractionThickness = 18.dp,
+                dispersion = 4.4f,
+            ),
+        shape = RoundedCornerShape(26.dp),
+        color = Color.Transparent,
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = if (deckColors.isDark) 0.14f else 0.50f)),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.topMoodTitle,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "${strings.statsPeriodFull(period)} · ${strings.topMoodSubtitle}",
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = "${primaryMood.sharePercent}%",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = colorScheme.primary,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                moods.forEachIndexed { idx, entry ->
+                    val frac = (entry.sharePercent / 100f).coerceIn(0.05f, 1f)
+                    val accent = if (idx == 0) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = strings.trackMoodLabel(entry.mood),
+                                fontSize = if (idx == 0) 14.sp else 12.5.sp,
+                                fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (idx == 0) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${entry.sharePercent}% · ${entry.plays}",
+                                fontSize = 12.sp,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (idx == 0) 7.dp else 5.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.34f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(frac)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(accent),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun TopArtistsSection(
     snapshot: ListeningStatsSnapshot,
     onOpenArtist: (Long, String) -> Unit,

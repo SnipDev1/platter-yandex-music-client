@@ -47,6 +47,7 @@ import com.platter.music.domain.model.TrackMood
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformMoodBackdropCanvas
+import com.platter.music.platform.createArgbImageBitmap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -55,6 +56,7 @@ import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Ultra-light premultiplied-alpha atmospheric overlay shader for the 10 track moods.
@@ -155,24 +157,22 @@ const val MOOD_OVERLAY_AGSL_SHADER: String = """
             col += u_hi * (0.18 * (b1 + b2) * exp(-sq(uv.y - 0.42) * 4.2) * (0.55 + 0.45 * u_highP));
             a = clamp((b1 + b2) * haze * 0.42 * pulse + b3 * 0.20, 0.0, 0.64);
         } else if (u_mode < 3.5) {
-            // 04 Heavy Bass & Rage: billowing pyroclastic smoke rising cleanly with soft edge feathering
-            float ex = 0.28 + 0.72 * edgeFadeX(uv.x, 0.20);
-            float coreEx = edgeFadeX(uv.x, 0.22);
-            float2 sUv = float2(uv.x * 3.2 + sin(uv.y * 4.4 + t * 0.36) * 0.18, uv.y * 2.8 + t * 0.28);
+            // 04 Heavy Bass & Rage: full-width 100% flame bed + billowing pyroclastic smoke across the entire bottom frame
+            float2 sUv = float2(uv.x * 3.8 + sin(uv.y * 4.4 + t * 0.36) * 0.18, uv.y * 2.8 + t * 0.34);
             float smoke = vfbm2(sUv);
-            float billow = smoothstep(0.28, 0.86, smoke);
-            float fireBed = smoothstep(0.32, 1.02, uv.y);
-            fireBed *= fireBed * ex;
-            float2 fp = (uv - float2(0.50, 1.02)) * float2(0.85, 1.5);
-            float coreHot = exp(-dot(fp, fp) * 3.9) * coreEx;
-            float beat = 0.78 + 0.42 * u_bassP;
-            float3 fiPri = mix(u_pri, float3(0.94, 0.26, 0.16), 0.36);
-            float3 fiSec = mix(u_sec, float3(0.98, 0.45, 0.10), 0.35);
-            float rimSmoke = smoothstep(0.50, 0.86, smoke) * smoothstep(0.18, 0.92, uv.y) * ex;
-            col += fiPri * (0.52 * fireBed * (0.48 + 0.52 * (1.0 - billow * 0.48)) + 0.20 * rimSmoke) * beat;
-            col += fiSec * (0.42 * coreHot * (0.68 + 0.32 * smoke)) * beat;
-            col += u_hi * 0.18 * coreHot * coreHot * beat;
-            a = softCap((0.42 * fireBed + 0.24 * rimSmoke + 0.18 * coreHot) * (0.84 + 0.20 * u_bassP), 0.64);
+            float billow = smoothstep(0.26, 0.86, smoke);
+            float tongues = vfbm2(float2(uv.x * 6.4 - t * 0.12, uv.y * 2.0 + t * 0.58));
+            float fireBed = smoothstep(0.26, 1.00, uv.y + (tongues - 0.5) * 0.24);
+            fireBed *= fireBed;
+            float baseBand = exp(-sq((1.0 - uv.y) * 2.8)) * (0.72 + 0.28 * tongues);
+            float beat = 0.82 + 0.44 * u_bassP;
+            float3 fiPri = mix(u_pri, float3(0.96, 0.24, 0.12), 0.44);
+            float3 fiSec = mix(u_sec, float3(1.00, 0.48, 0.08), 0.46);
+            float rimSmoke = smoothstep(0.46, 0.86, smoke) * smoothstep(0.14, 0.92, uv.y);
+            col += fiPri * (0.58 * fireBed * (0.54 + 0.46 * (1.0 - billow * 0.44)) + 0.22 * rimSmoke) * beat;
+            col += fiSec * (0.48 * baseBand * (0.68 + 0.32 * smoke)) * beat;
+            col += u_hi * 0.22 * baseBand * baseBand * beat;
+            a = softCap((0.50 * fireBed + 0.26 * rimSmoke + 0.24 * baseBand) * (0.86 + 0.20 * u_bassP), 0.72);
         } else if (u_mode < 4.5) {
             // 05 Cosmic Ambient: sweeping diagonal nebula with bright ion core & carved dust lane
             float2 rUv = float2(uv.x * 0.86 - uv.y * 0.50, uv.x * 0.50 + uv.y * 0.86);
@@ -224,48 +224,51 @@ const val MOOD_OVERLAY_AGSL_SHADER: String = """
             col += u_hi * (0.48 * sCore * flash * (0.5 + 0.5 * crevice));
             a = softCap(0.26 * ridge + 0.42 * sWide * flash + 0.12 * crevice, 0.64);
         } else if (u_mode < 8.5) {
-            // 09 Cozy Hearth: warm golden firepool + curling wood-smoke wisps with soft edge roll-off
-            float ex = edgeFadeX(uv.x, 0.20);
-            float2 fp = (uv - float2(0.50, 0.96)) * float2(0.90, 1.38);
-            float pool = exp(-dot(fp, fp) * 3.6) * (0.30 + 0.70 * ex);
-            float2 sUv = float2(uv.x * 3.0 + sin(uv.y * 3.8 + t * 0.24) * 0.15, uv.y * 2.6 + t * 0.18);
+            // 09 Cozy Hearth: warm golden firepool spanning full bottom edge + curling wood-smoke wisps
+            float baseGlow = exp(-sq((1.0 - uv.y) * 2.5));
+            float2 sUv = float2(uv.x * 3.4 + sin(uv.y * 3.8 + t * 0.24) * 0.15, uv.y * 2.6 + t * 0.22);
             float smoke = vfbm2(sUv);
-            float wisp = smoothstep(0.42, 0.86, smoke) * smoothstep(0.18, 0.88, uv.y) * ex;
+            float pool = baseGlow * (0.64 + 0.36 * smoke);
+            float wisp = smoothstep(0.40, 0.86, smoke) * smoothstep(0.16, 0.88, uv.y);
             float flicker = 0.90 + 0.10 * sin(t * 2.4) * cos(t * 1.4) + 0.12 * u_bassP;
-            float3 wPri = mix(u_pri, float3(0.96, 0.62, 0.10), 0.40);
-            float3 wSec = mix(u_sec, float3(0.92, 0.38, 0.06), 0.38);
-            col += wPri * (0.44 * pool * (0.72 + 0.28 * smoke) + 0.16 * wisp * exp(-sq(uv.x - 0.50) * 2.8)) * flicker;
-            col += wSec * (0.34 * pool * sqrt(max(pool, 0.0))) * flicker;
-            col += u_hi * (0.26 * ex * exp(-dot((uv - float2(0.50, 1.02)) * float2(1.2, 2.1), (uv - float2(0.50, 1.02)) * float2(1.2, 2.1)) * 5.8)) * flicker;
-            a = softCap((0.44 * pool + 0.18 * wisp) * flicker, 0.60);
+            float3 wPri = mix(u_pri, float3(0.98, 0.64, 0.12), 0.42);
+            float3 wSec = mix(u_sec, float3(0.96, 0.38, 0.06), 0.40);
+            col += wPri * (0.48 * pool + 0.18 * wisp) * flicker;
+            col += wSec * (0.36 * pool * sqrt(max(pool, 0.0))) * flicker;
+            col += u_hi * (0.26 * exp(-sq((1.0 - uv.y) * 4.2)) * (0.65 + 0.35 * smoke)) * flicker;
+            a = softCap((0.46 * pool + 0.20 * wisp) * flicker, 0.66);
         } else {
-            // 10 Mystic Aurora Fog: folded vertical emission curtains + shimmering lake reflection, feathered edges
-            float ex = edgeFadeX(uv.x, 0.16);
-            float topF = smoothstep(0.0, 0.14, uv.y);
-            float foldX = uv.x * 3.6 + vnoise(float2(uv.x * 2.4 + t * 0.07, 0.5)) * 1.15;
-            float bandY = 0.36 + 0.10 * sin(foldX * 1.4 + 0.6 + t * 0.12) + 0.05 * cos(foldX * 2.7 - t * 0.09);
+            // 10 Mystic Aurora Fog: vivid, radiant northern-lights curtains + glowing mirror reflection
+            float ex = 0.18 + 0.82 * edgeFadeX(uv.x, 0.12);
+            float topF = smoothstep(0.0, 0.09, uv.y);
+            float foldX = uv.x * 3.8 + vnoise(float2(uv.x * 2.5 + t * 0.08, 0.5)) * 1.25;
+            float bandY = 0.32 + 0.11 * sin(foldX * 1.4 + 0.5 + t * 0.14) + 0.05 * cos(foldX * 2.7 - t * 0.10);
+            float bandY2 = 0.48 + 0.09 * cos(foldX * 1.2 - 0.8 - t * 0.11);
             float dy = uv.y - bandY;
-            float lowerSharp = smoothstep(-0.36, 0.015, dy) * exp(-max(dy, 0.0) * 14.0) * (1.0 - smoothstep(0.01, 0.18, dy));
-            float ray = sq(vnoise(float2(uv.x * 20.0 + t * 0.22, uv.y * 1.1)));
-            float curtain = lowerSharp * (0.44 + 0.56 * ray) * ex * topF;
-            float alt = clamp(-dy / 0.32, 0.0, 1.0);
-            float3 auBase = mix(u_pri, float3(0.16, 0.92, 0.68), 0.32);
-            float3 auTop = mix(u_sec, float3(0.65, 0.54, 0.98), 0.28);
-            float3 auCol = mix(auBase, auTop, smoothstep(0.28, 0.90, alt));
-            col += auCol * (curtain * (0.82 + 0.24 * u_energy));
-            col += u_hi * curtain * (1.0 - smoothstep(0.0, 0.18, abs(dy))) * 0.24;
-            float lake = smoothstep(0.64, 1.0, uv.y) * ex;
+            float dy2 = uv.y - bandY2;
+            float ray = sq(vnoise(float2(uv.x * 22.0 + t * 0.24, uv.y * 1.05)));
+            float ray2 = sq(vnoise(float2(uv.x * 16.0 - t * 0.18, uv.y * 1.25 + 3.1)));
+            float c1 = smoothstep(-0.34, 0.02, dy) * exp(-max(dy, 0.0) * 11.0) * (1.0 - smoothstep(0.02, 0.20, dy)) * (0.50 + 0.50 * ray);
+            float c2 = smoothstep(-0.26, 0.02, dy2) * exp(-max(dy2, 0.0) * 12.5) * (1.0 - smoothstep(0.02, 0.18, dy2)) * (0.45 + 0.55 * ray2);
+            float curtain = (c1 + 0.72 * c2) * ex * topF;
+            float alt = clamp(-dy / 0.30, 0.0, 1.0);
+            float3 auBase = mix(u_pri, float3(0.08, 1.00, 0.72), 0.56);
+            float3 auTop = mix(u_sec, float3(0.68, 0.38, 1.00), 0.54);
+            float3 auCol = mix(auBase, auTop, smoothstep(0.20, 0.86, alt));
+            col += auCol * (curtain * (1.08 + 0.30 * u_energy));
+            col += mix(float3(0.45, 1.00, 0.88), u_hi, 0.35) * c1 * (1.0 - smoothstep(0.0, 0.16, abs(dy))) * 0.42 * ex;
+            float lake = smoothstep(0.62, 1.0, uv.y) * ex;
             float shimmer = 0.65 + 0.35 * sin(uv.y * 46.0 - t * 1.6);
-            float refl = exp(-sq((uv.x - 0.50 + 0.12 * sin(uv.x * 7.0 + t * 0.30)) * 2.0)) * shimmer;
-            col += mix(auBase, auTop, uv.x) * lake * refl * 0.32;
-            a = softCap(curtain * 0.72 + lake * refl * 0.32, 0.66);
+            float refl = exp(-sq((uv.x - 0.50 + 0.12 * sin(uv.x * 7.0 + t * 0.30)) * 1.8)) * shimmer;
+            col += mix(auBase, auTop, uv.x) * lake * refl * 0.46;
+            a = softCap(curtain * 0.88 + lake * refl * 0.42, 0.84);
         }
 
         // Subtle anti-banding dither + soft highlight roll-off on dark 8-bit OLED surfaces
         float dither = (hash21(fc) - 0.5) * 0.012;
-        float effA = softCap(a * u_alpha + dither * u_alpha, 0.74);
+        float effA = softCap(a * u_alpha + dither * u_alpha, 0.84);
         float3 sc = max(col * effA, float3(0.0));
-        return half4(sc / (float3(1.0) + sc * 0.22), effA);
+        return half4(sc / (float3(1.0) + sc * 0.18), effA);
     }
 """
 
@@ -365,120 +368,108 @@ private fun bakePetalBitmap(sizePx: Int): ImageBitmap {
     return bmp
 }
 
+private fun smoothstepf(edge0: Float, edge1: Float, x: Float): Float {
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * Simulates a 2D capillary-dome raindrop heightfield (gravity-flattened belly + surface-tension
+ * meniscus tail), derives surface normals (nx, ny, nz), and bakes Fresnel sheen, specular glints,
+ * and internal bottom caustic lensing with a generous zero-alpha margin so edges never clip.
+ */
 private fun bakeRainDropBitmap(wPx: Int, hPx: Int): ImageBitmap {
-    val bmp = ImageBitmap(wPx, hPx, ImageBitmapConfig.Argb8888)
-    val c = ComposeCanvas(bmp)
-    val w = wPx.toFloat()
-    val h = hPx.toFloat()
-    // Generous margin around the glass droplet prevents edge clipping when rotated/scaled.
-    val drop = Path().apply {
-        moveTo(w * 0.50f, h * 0.16f)
-        cubicTo(w * 0.38f, h * 0.38f, w * 0.24f, h * 0.58f, w * 0.28f, h * 0.72f)
-        cubicTo(w * 0.32f, h * 0.85f, w * 0.68f, h * 0.85f, w * 0.72f, h * 0.72f)
-        cubicTo(w * 0.76f, h * 0.58f, w * 0.62f, h * 0.38f, w * 0.50f, h * 0.16f)
-        close()
+    val height = FloatArray(wPx * hPx)
+    val invW = 1f / (wPx - 1).coerceAtLeast(1)
+    val invH = 1f / (hPx - 1).coerceAtLeast(1)
+    for (y in 0 until hPx) {
+        val v = y * invH * 2f - 1f // -1 top .. +1 bottom
+        // Asymmetric sliding droplet profile kept safely inside [-0.72, +0.72] vertically
+        val bellyShift = (v - 0.14f) / 0.62f
+        val rx = (0.48f - 0.20f * smoothstepf(0.15f, -0.78f, v)).coerceAtLeast(0.08f)
+        for (x in 0 until wPx) {
+            val u = x * invW * 2f - 1f
+            val r2 = (u / rx) * (u / rx) + bellyShift * bellyShift
+            if (r2 < 1f) {
+                val baseDome = sqrt((1f - r2).coerceAtLeast(0f))
+                // Slightly fuller lower meniscus due to gravity sagging
+                val sag = 1f + 0.18f * smoothstepf(-0.15f, 0.58f, v)
+                // Tapered capillary tail at the top of the sliding bead
+                val tailPinch = smoothstepf(-0.78f, -0.25f, v)
+                height[y * wPx + x] = baseDome * sag * (0.35f + 0.65f * tailPinch)
+            }
+        }
     }
-    // Soft ambient halo outside the droplet instead of a harsh dark outline.
-    val halo = Paint().apply {
-        isAntiAlias = true
-        shader = androidx.compose.ui.graphics.RadialGradientShader(
-            center = Offset(w * 0.50f, h * 0.62f),
-            radius = w * 0.44f,
-            colors = listOf(Color(0x28E2F2FF), Color(0x10BBDFFF), Color.Transparent),
-            colorStops = listOf(0f, 0.55f, 1f),
-        )
-    }
-    c.drawCircle(Offset(w * 0.50f, h * 0.62f), w * 0.44f, halo)
-    // Translucent water lens interior (no opaque dark border).
-    val body = Paint().apply {
-        isAntiAlias = true
-        shader = androidx.compose.ui.graphics.LinearGradientShader(
-            from = Offset(w * 0.50f, h * 0.16f),
-            to = Offset(w * 0.50f, h * 0.85f),
-            colors = listOf(
-                Color(0x00DCEEFF),
-                Color(0x24DCEEFF),
-                Color(0x36CBE6FF),
-                Color(0x52EAF5FF),
-            ),
-            colorStops = listOf(0f, 0.35f, 0.72f, 1f),
-        )
-    }
-    c.drawPath(drop, body)
-    // Soft internal bottom refraction kept comfortably inside the contour (zero clip seam).
-    val caustic = Paint().apply {
-        isAntiAlias = true
-        shader = androidx.compose.ui.graphics.RadialGradientShader(
-            center = Offset(w * 0.51f, h * 0.73f),
-            radius = w * 0.17f,
-            colors = listOf(Color(0xCCFFFFFF), Color(0x58B4DCFF), Color.Transparent),
-            colorStops = listOf(0f, 0.52f, 1f),
-        )
-    }
-    c.drawCircle(Offset(w * 0.51f, h * 0.73f), w * 0.17f, caustic)
-    // Delicate translucent Fresnel rim gradient (brighter on the rounded lower belly, fading up).
-    val rim = Paint().apply {
-        isAntiAlias = true
-        style = PaintingStyle.Stroke
-        strokeWidth = w * 0.022f
-        shader = androidx.compose.ui.graphics.LinearGradientShader(
-            from = Offset(w * 0.50f, h * 0.16f),
-            to = Offset(w * 0.50f, h * 0.85f),
-            colors = listOf(Color(0x00FFFFFF), Color(0x38D8EEFF), Color(0x66EAF5FF)),
-            colorStops = listOf(0f, 0.45f, 1f),
-        )
-    }
-    c.drawPath(drop, rim)
-    // Soft curved specular glint via radial falloff strokes.
-    val specGlow = Paint().apply {
-        isAntiAlias = true
-        style = PaintingStyle.Stroke
-        strokeWidth = w * 0.080f
-        strokeCap = StrokeCap.Round
-        color = Color(0x46FFFFFF)
-    }
-    val specCore = Paint().apply {
-        isAntiAlias = true
-        style = PaintingStyle.Stroke
-        strokeWidth = w * 0.036f
-        strokeCap = StrokeCap.Round
-        color = Color(0xDCFFFFFF)
-    }
-    val specPath = Path().apply {
-        moveTo(w * 0.39f, h * 0.55f)
-        quadraticTo(w * 0.35f, h * 0.63f, w * 0.38f, h * 0.70f)
-    }
-    c.drawPath(specPath, specGlow)
-    c.drawPath(specPath, specCore)
-    c.drawCircle(Offset(w * 0.42f, h * 0.48f), w * 0.032f, Paint().apply { isAntiAlias = true; color = Color(0xDCFFFFFF) })
-    return bmp
+    return shadeHeightfieldDroplet(wPx, hPx, height, specularStrength = 1.0f)
 }
 
 private fun bakeRainBeadBitmap(sizePx: Int): ImageBitmap {
-    val bmp = ImageBitmap(sizePx, sizePx, ImageBitmapConfig.Argb8888)
-    val c = ComposeCanvas(bmp)
-    val r = sizePx * 0.5f
-    val body = Paint().apply {
-        isAntiAlias = true
-        shader = androidx.compose.ui.graphics.RadialGradientShader(
-            center = Offset(r, r),
-            radius = r * 0.90f,
-            colors = listOf(Color(0x38EBF5FF), Color(0x44CBE6FF), Color(0x28A8D4FF), Color.Transparent),
-            colorStops = listOf(0f, 0.48f, 0.74f, 1f),
-        )
+    val height = FloatArray(sizePx * sizePx)
+    val inv = 1f / (sizePx - 1).coerceAtLeast(1)
+    for (y in 0 until sizePx) {
+        val v = y * inv * 2f - 1f
+        for (x in 0 until sizePx) {
+            val u = x * inv * 2f - 1f
+            val r2 = (u * u + v * v) / (0.64f * 0.64f)
+            if (r2 < 1f) {
+                height[y * sizePx + x] = sqrt(1f - r2)
+            }
+        }
     }
-    c.drawCircle(Offset(r, r), r * 0.90f, body)
-    val spec = Paint().apply {
-        isAntiAlias = true
-        shader = androidx.compose.ui.graphics.RadialGradientShader(
-            center = Offset(r * 0.76f, r * 0.72f),
-            radius = r * 0.30f,
-            colors = listOf(Color(0xE8FFFFFF), Color.Transparent),
-            colorStops = listOf(0f, 1f),
-        )
+    return shadeHeightfieldDroplet(sizePx, sizePx, height, specularStrength = 0.85f)
+}
+
+private fun shadeHeightfieldDroplet(
+    wPx: Int,
+    hPx: Int,
+    height: FloatArray,
+    specularStrength: Float,
+): ImageBitmap {
+    val pixels = IntArray(wPx * hPx)
+    val lx = -0.46f; val ly = -0.56f; val lz = 0.69f
+    val invL = 1f / sqrt(lx * lx + ly * ly + lz * lz)
+    val lxn = lx * invL; val lyn = ly * invL; val lzn = lz * invL
+    for (y in 1 until hPx - 1) {
+        for (x in 1 until wPx - 1) {
+            val h = height[y * wPx + x]
+            if (h <= 0.004f) continue
+            // Surface normal from finite-difference height gradient
+            val gx = (height[y * wPx + (x + 1)] - height[y * wPx + (x - 1)]) * 2.2f
+            val gy = (height[(y + 1) * wPx + x] - height[(y - 1) * wPx + x]) * 2.2f
+            var nx = -gx
+            var ny = -gy
+            var nz = 1f
+            val invN = 1f / sqrt(nx * nx + ny * ny + nz * nz)
+            nx *= invN; ny *= invN; nz *= invN
+
+            val ndotl = (nx * lxn + ny * lyn + nz * lzn).coerceIn(0f, 1f)
+            // Blinn-Phong specular highlight mimicking glass reflection
+            val hx = lxn; val hy = lyn; val hz = lzn + 1f
+            val invH = 1f / sqrt(hx * hx + hy * hy + hz * hz)
+            val ndoth = (nx * hx * invH + ny * hy * invH + nz * hz * invH).coerceIn(0f, 1f)
+            val spec = ndoth.pow(24f) * specularStrength
+            val broadSpec = ndoth.pow(5f) * 0.28f * specularStrength
+
+            // Fresnel rim reflection (glass edges catch ambient light softly)
+            val fresnel = (1f - nz).coerceIn(0f, 1f).pow(2.1f)
+            // Internal bottom caustic refraction arc (light focused down by convex water lens)
+            val caustic = (ny * 0.9f + 0.1f).coerceIn(0f, 1f).pow(2.4f) * smoothstepf(0.18f, 0.72f, h)
+            // Soft outer meniscus feather to exact 0 well inside canvas border (zero clipping)
+            val edgeMask = smoothstepf(0.0f, 0.24f, h)
+            val bodyAlpha = (0.14f + 0.34f * fresnel + 0.48f * caustic + 0.85f * spec + broadSpec * 0.40f + 0.08f * ndotl) * edgeMask
+            val a = (bodyAlpha * 255f).roundToInt().coerceIn(0, 255)
+            if (a <= 0) continue
+
+            val lumR = (0.68f + 0.32f * (spec + caustic * 0.65f + fresnel * 0.45f)).coerceIn(0f, 1f)
+            val lumG = (0.83f + 0.17f * (spec + caustic * 0.65f + fresnel * 0.45f)).coerceIn(0f, 1f)
+            val lumB = (0.98f + 0.02f * spec).coerceIn(0f, 1f)
+            val r = (lumR * 255f).roundToInt().coerceIn(0, 255)
+            val g = (lumG * 255f).roundToInt().coerceIn(0, 255)
+            val b = (lumB * 255f).roundToInt().coerceIn(0, 255)
+            pixels[y * wPx + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+        }
     }
-    c.drawCircle(Offset(r * 0.76f, r * 0.72f), r * 0.30f, spec)
-    return bmp
+    return createArgbImageBitmap(wPx, hPx, pixels)
 }
 
 private fun bakeFeatheredStreakBitmap(wPx: Int, hPx: Int): ImageBitmap {
@@ -650,6 +641,14 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
     val dropScale = FloatArray(dropCount)
     val dropSpeed = FloatArray(dropCount)
     val dropPhase = FloatArray(dropCount)
+    // Fixed ring buffer of condensation trail beads left behind sliding drops (zero allocation).
+    val trailPerDrop = 10
+    val trailX = FloatArray(dropCount * trailPerDrop)
+    val trailY = FloatArray(dropCount * trailPerDrop)
+    val trailAlpha = FloatArray(dropCount * trailPerDrop)
+    val trailSize = FloatArray(dropCount * trailPerDrop)
+    private val trailHead = IntArray(dropCount)
+    private val trailDist = FloatArray(dropCount)
 
     var lightningFlash: Float = 0f
     var lightningBoltX: Float = 0.64f
@@ -664,6 +663,8 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
 
     val boltX = FloatArray(17)
     val boltY = FloatArray(17)
+    val forkX = FloatArray(9)
+    val forkY = FloatArray(9)
 
     private var seededMood: TrackMood? = null
 
@@ -691,15 +692,21 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
                 TrackMood.MYSTIC_AURORA -> 0.020f + 0.024f * depth[i]
             }
         }
-        if (mood == TrackMood.MELANCHOLIC_RAIN) {
+        if (mood == TrackMood.MELANCHOLIC_RAIN || mood == TrackMood.STORMY_DRAMA) {
             for (i in 0 until dropCount) {
                 val leftSide = (i % 2 == 0)
-                val band = moodHash(s + 800 + i * 19) * 0.22f
-                dropX[i] = if (leftSide) 0.04f + band else 0.74f + band
+                val band = moodHash(s + 800 + i * 19) * 0.24f
+                dropX[i] = if (leftSide) 0.03f + band else 0.73f + band
                 dropY[i] = moodHash(s + 800 + i * 23) * 1.24f - 0.12f
-                dropScale[i] = 0.62f + moodHash(s + 800 + i * 29) * 0.78f
-                dropSpeed[i] = 0.024f + moodHash(s + 800 + i * 31) * 0.046f
+                dropScale[i] = 0.66f + moodHash(s + 800 + i * 29) * 0.84f
+                dropSpeed[i] = (if (mood == TrackMood.STORMY_DRAMA) 0.038f else 0.024f) +
+                    moodHash(s + 800 + i * 31) * (if (mood == TrackMood.STORMY_DRAMA) 0.064f else 0.048f)
                 dropPhase[i] = moodHash(s + 800 + i * 37) * (PI.toFloat() * 2f)
+                trailHead[i] = 0
+                trailDist[i] = 0f
+                for (k in 0 until trailPerDrop) {
+                    trailAlpha[i * trailPerDrop + k] = 0f
+                }
             }
         }
         if (mood == TrackMood.COSMIC_AMBIENT) {
@@ -725,9 +732,7 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
                     y[i] = wrapRange(y[i] + v * dt, -0.14f, 1.14f)
                 }
                 for (i in 0 until dropCount) {
-                    val s = sin(t * 0.9f + dropPhase[i])
-                    val slip = 0.55f + 0.45f * s * s
-                    dropY[i] = wrapRange(dropY[i] + dropSpeed[i] * slip * dt, -0.16f, 1.16f)
+                    stepSlidingGlassDrop(i, dt, t, speedBoost = 1f)
                 }
             }
             TrackMood.STORMY_DRAMA -> {
@@ -736,13 +741,16 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
                     x[i] = wrapRange(x[i] - v * 0.34f * dt, -0.14f, 1.14f)
                     y[i] = wrapRange(y[i] + v * dt, -0.14f, 1.14f)
                 }
-                lightningFlash *= exp(-4.8f * dt)
+                for (i in 0 until dropCount) {
+                    stepSlidingGlassDrop(i, dt, t, speedBoost = 1.45f)
+                }
+                lightningFlash *= exp(-3.8f * dt)
                 if (lightningFlash < 0.03f && (t >= nextLightningAt || highPulse > 0.72f)) {
                     val slot = (t * 3.1f).toInt()
-                    lightningBoltX = 0.24f + moodHash(slot * 71 + 17) * 0.52f
+                    lightningBoltX = 0.20f + moodHash(slot * 71 + 17) * 0.60f
                     lightningSeed = 911 + slot * 17
-                    lightningFlash = 0.92f
-                    nextLightningAt = t + 3.4f + moodHash(slot * 37) * 3.0f
+                    lightningFlash = 0.98f
+                    nextLightningAt = t + 3.0f + moodHash(slot * 37) * 2.8f
                 }
             }
             TrackMood.TENDER_BLOSSOM -> {
@@ -777,6 +785,38 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
                     x[i] = wrapRange(x[i] + speed[i] * dir * dt, -0.14f, 1.14f)
                 }
             }
+        }
+    }
+
+    private fun stepSlidingGlassDrop(i: Int, dt: Float, t: Float, speedBoost: Float) {
+        // Stick-slip gravity acceleration vs surface-tension pinning + sinuous drift.
+        val s = sin(t * 1.15f + dropPhase[i])
+        val slip = 0.35f + 0.95f * s * s * s * s
+        val dy = dropSpeed[i] * speedBoost * slip * dt
+        val prevY = dropY[i]
+        val nextY = prevY + dy
+        if (nextY > 1.16f) {
+            dropY[i] = -0.16f
+            trailDist[i] = 0f
+            for (k in 0 until trailPerDrop) trailAlpha[i * trailPerDrop + k] = 0f
+        } else {
+            dropY[i] = nextY
+            trailDist[i] += dy
+            if (trailDist[i] >= 0.022f) {
+                trailDist[i] = 0f
+                val slot = i * trailPerDrop + trailHead[i]
+                trailX[slot] = dropX[i] + sin(prevY * 22f + dropPhase[i]) * 0.0045f
+                trailY[slot] = prevY - 0.010f
+                trailAlpha[slot] = 0.72f
+                trailSize[slot] = 0.16f + moodHash(slot * 29 + (t * 10f).toInt()) * 0.18f
+                trailHead[i] = (trailHead[i] + 1) % trailPerDrop
+            }
+        }
+        val decay = exp(-0.42f * dt)
+        val base = i * trailPerDrop
+        for (k in 0 until trailPerDrop) {
+            val a = trailAlpha[base + k] * decay
+            trailAlpha[base + k] = if (a < 0.02f) 0f else a
         }
     }
 }
@@ -834,9 +874,12 @@ private val STAR_COLORS = arrayOf(
     Color(0xFF9AC5FF),
 )
 
-private val BOLT_GLOW_STROKE = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-private val BOLT_MID_STROKE = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-private val BOLT_CORE_STROKE = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val BOLT_WIDE_STROKE = Stroke(width = 28f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val BOLT_GLOW_STROKE = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val BOLT_MID_STROKE = Stroke(width = 4.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val BOLT_CORE_STROKE = Stroke(width = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val FORK_GLOW_STROKE = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val FORK_CORE_STROKE = Stroke(width = 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
 private fun smootherStep01(x: Float): Float {
     val t = x.coerceIn(0f, 1f)
@@ -847,6 +890,7 @@ private fun smootherStep01(x: Float): Float {
 class MoodEffectsState internal constructor(
     internal val active: Boolean,
     internal val pool: MoodCrossfadePool,
+    internal val targetMood: () -> TrackMood,
     internal val timeSec: () -> Float,
     internal val energy: () -> Float,
     internal val bassPulse: () -> Float,
@@ -888,6 +932,7 @@ fun rememberMoodEffectsState(
     val latestRootW by rememberUpdatedState(rootWidthPxProvider)
     val latestRootH by rememberUpdatedState(rootHeightPxProvider)
     val latestPageOffset by rememberUpdatedState(pageOffsetProvider)
+    val latestTargetMood by rememberUpdatedState(targetMood)
     val latestOnTick by rememberUpdatedState(onFrameTick)
 
     val sprites = remember { buildMoodSpriteAtlas() }
@@ -949,6 +994,7 @@ fun rememberMoodEffectsState(
         MoodEffectsState(
             active = enabled,
             pool = pool,
+            targetMood = { latestTargetMood },
             timeSec = { timeSecRef[0] },
             energy = { energyRef[0] },
             bassPulse = { bassRef[0] },
@@ -1166,9 +1212,83 @@ private fun DrawScope.drawFractalBolt(
     scratchPath.reset()
     scratchPath.moveTo(bx[0], by[0])
     for (i in 1..16) scratchPath.lineTo(bx[i], by[i])
-    drawPath(scratchPath, glow.copy(alpha = 0.18f * alpha), style = BOLT_GLOW_STROKE)
-    drawPath(scratchPath, glow.copy(alpha = 0.48f * alpha), style = BOLT_MID_STROKE)
-    drawPath(scratchPath, Color.White.copy(alpha = 0.92f * alpha), style = BOLT_CORE_STROKE)
+    drawPath(scratchPath, glow.copy(alpha = 0.12f * alpha), style = BOLT_WIDE_STROKE)
+    drawPath(scratchPath, glow.copy(alpha = 0.28f * alpha), style = BOLT_GLOW_STROKE)
+    drawPath(scratchPath, Color(0xFFBAE6FD).copy(alpha = 0.62f * alpha), style = BOLT_MID_STROKE)
+    drawPath(scratchPath, Color.White.copy(alpha = 0.96f * alpha), style = BOLT_CORE_STROKE)
+
+    // 3 secondary branching forks extending outward & downward past the disc
+    val fx = sim.forkX
+    val fy = sim.forkY
+    val branchNodes = intArrayOf(3, 7, 11)
+    val branchDirs = floatArrayOf(-1f, 1f, -1f)
+    for (bIdx in branchNodes.indices) {
+        val anchor = branchNodes[bIdx]
+        val sx0 = bx[anchor]
+        val sy0 = by[anchor]
+        val dir = branchDirs[bIdx] * if ((seed + bIdx) % 2 == 0) 1f else -1f
+        val spanX = disp * (1.5f + moodHash(seed + bIdx * 53) * 1.1f) * dir
+        val spanY = (y1 - y0) * (0.20f + moodHash(seed + bIdx * 67) * 0.14f)
+        fx[0] = sx0; fy[0] = sy0
+        fx[8] = sx0 + spanX; fy[8] = (sy0 + spanY).coerceAtMost(size.height * 1.02f)
+        var fStep = 8
+        var fDisp = disp * 0.48f
+        var fLvl = 0
+        while (fStep > 1) {
+            val half = fStep shr 1
+            var j = 0
+            while (j < 8) {
+                val mid = j + half
+                fx[mid] = (fx[j] + fx[j + fStep]) * 0.5f + (moodHash(seed + 400 + bIdx * 89 + fLvl * 41 + j * 13) - 0.5f) * fDisp
+                fy[mid] = (fy[j] + fy[j + fStep]) * 0.5f + (moodHash(seed + 500 + bIdx * 97 + fLvl * 37 + j * 11) - 0.5f) * fDisp * 0.35f
+                j += fStep
+            }
+            fStep = half
+            fDisp *= 0.55f
+            fLvl++
+        }
+        scratchPath.reset()
+        scratchPath.moveTo(fx[0], fy[0])
+        for (j in 1..8) scratchPath.lineTo(fx[j], fy[j])
+        drawPath(scratchPath, glow.copy(alpha = 0.22f * alpha), style = FORK_GLOW_STROKE)
+        drawPath(scratchPath, Color.White.copy(alpha = 0.72f * alpha), style = FORK_CORE_STROKE)
+    }
+}
+
+private fun DrawScope.drawSimulatedGlassDrops(
+    sim: MoodParticleSimulation,
+    sprites: MoodSpriteAtlas,
+    tints: CachedTintFilters,
+    w: Float,
+    h: Float,
+    hScale: Float,
+    alpha: Float,
+) {
+    for (i in 0 until sim.dropCount) {
+        val dwF = (26f * sim.dropScale[i] * hScale).coerceAtLeast(12f)
+        val dhF = (dwF * 1.34f).coerceAtLeast(16f)
+        val dw = dwF.roundToInt()
+        val dh = dhF.roundToInt()
+        val dxF = sim.dropX[i] * w + sin(sim.dropY[i] * 22f + sim.dropPhase[i]) * 3.5f * hScale
+        val dyF = sim.dropY[i] * h
+        val edgeFade = viewportEdgeFade(sim.dropY[i])
+        val da = (0.86f * edgeFade * alpha).coerceIn(0f, 1f)
+
+        // Render simulated stick-slip condensation beads left behind the sliding drop
+        val base = i * sim.trailPerDrop
+        for (k in 0 until sim.trailPerDrop) {
+            val ta = sim.trailAlpha[base + k]
+            if (ta <= 0.02f) continue
+            val tyNorm = sim.trailY[base + k]
+            val tFade = viewportEdgeFade(tyNorm)
+            val bRad = maxOf(1.8f, dwF * sim.trailSize[base + k])
+            drawSpriteAt(sprites.rainBead, sim.trailX[base + k] * w, tyNorm * h, bRad, tints.rainTintFilter, (ta * tFade * alpha * 0.85f).coerceIn(0f, 1f), FilterQuality.Medium)
+        }
+        if (da <= 0.02f) continue
+        translate(left = dxF - dwF * 0.5f, top = dyF - dhF * 0.5f) {
+            drawImage(sprites.rainDrop, IntOffset.Zero, IntSize(dw, dh), alpha = da, colorFilter = tints.rainTintFilter, filterQuality = FilterQuality.Medium)
+        }
+    }
 }
 
 private fun viewportEdgeFade(yNorm: Float): Float =
@@ -1245,42 +1365,7 @@ internal fun DrawScope.drawMoodParticles(
                 drawFeatheredStreak(sprites.rainStreak, x, y, dx, len, sw, tints.rainTintFilter, baseA)
             }
             if (!foreground) {
-                for (i in 0 until sim.dropCount) {
-                    val dwF = (18f * sim.dropScale[i] * hScale).coerceAtLeast(8f)
-                    val dhF = (dwF * 1.50f).coerceAtLeast(12f)
-                    val dw = dwF.roundToInt()
-                    val dh = dhF.roundToInt()
-                    val dxF = sim.dropX[i] * w
-                    val dyF = sim.dropY[i] * h
-                    val edgeFade = viewportEdgeFade(sim.dropY[i])
-                    val da = (0.82f * edgeFade * alpha).coerceIn(0f, 1f)
-                    if (da <= 0.02f) continue
-
-                    // Smooth feathered vertical rivulet trail tapering seamlessly into the glass droplet.
-                    val trailH = 66f * sim.dropScale[i] * hScale
-                    val ph = sim.dropPhase[i]
-                    val sway = sin(ph) * 2.4f
-                    drawFeatheredStreak(
-                        sprites.rainStreak,
-                        dxF + sway,
-                        dyF - trailH * 0.86f,
-                        -sway,
-                        trailH,
-                        maxOf(3.0f, dwF * 0.24f),
-                        tints.rainTintFilter,
-                        da * 0.34f,
-                    )
-
-                    for (b in 1..3) {
-                        val bRad = maxOf(1.8f, dwF * (0.14f - b * 0.022f))
-                        val by = dyF - trailH * (b * 0.26f)
-                        val bx = dxF + sin(ph + b * 2.1f) * 2.0f
-                        drawSpriteAt(sprites.rainBead, bx, by, bRad, tints.rainTintFilter, da * (0.64f - b * 0.14f))
-                    }
-                    translate(left = dxF - dwF * 0.5f, top = dyF - dhF * 0.5f) {
-                        drawImage(sprites.rainDrop, IntOffset.Zero, IntSize(dw, dh), alpha = da, colorFilter = tints.rainTintFilter, filterQuality = FilterQuality.Medium)
-                    }
-                }
+                drawSimulatedGlassDrops(sim, sprites, tints, w, h, hScale, alpha)
             }
         }
         TrackMood.GOLDEN_HOUR -> {
@@ -1423,11 +1508,15 @@ internal fun DrawScope.drawMoodParticles(
             }
         }
         TrackMood.STORMY_DRAMA -> {
-            if (!foreground && sim.lightningFlash > 0.04f) {
+            if (!foreground && sim.lightningFlash > 0.03f) {
+                if (sim.lightningFlash > 0.35f) {
+                    drawRect(Color(0xFFDCEEFF).copy(alpha = ((sim.lightningFlash - 0.35f) * 0.22f * alpha).coerceIn(0f, 0.22f)))
+                }
                 val bx = w * sim.lightningBoltX
-                drawFractalBolt(bx, 0f, bx - w * 0.12f, h * 0.60f, 54f * hScale, sim.lightningSeed, hi, sim.lightningFlash * alpha, sim, scratchPath)
+                val endX = bx + (moodHash(sim.lightningSeed + 19) - 0.5f) * w * 0.24f
+                drawFractalBolt(bx, 0f, endX, h * 0.96f, 62f * hScale, sim.lightningSeed, hi, sim.lightningFlash * alpha, sim, scratchPath)
             }
-            val count = if (foreground) 8 else 48
+            val count = if (foreground) 10 else 56
             val start = if (foreground) 52 else 0
             for (k in 0 until count) {
                 val i = start + k
@@ -1435,11 +1524,14 @@ internal fun DrawScope.drawMoodParticles(
                 val x = sim.x[i] * w
                 val y = sim.y[i] * h
                 val edge = if (foreground) discEdgeAttenuation(x, y, w, h) else 1f
-                val len = (30f + 58f * d) * hScale
+                val len = (34f + 66f * d) * hScale
                 val yFade = viewportEdgeFade(sim.y[i])
-                val baseA = (0.14f + 0.24f * d) * (if (foreground) 0.52f * edge else 1f) * yFade * alpha
-                val sw = (2.8f + 3.4f * d) * hScale
+                val baseA = (0.16f + 0.26f * d) * (if (foreground) 0.56f * edge else 1f) * yFade * alpha
+                val sw = (2.8f + 3.6f * d) * hScale
                 drawFeatheredStreak(sprites.rainStreak, x, y, -len * 0.34f, len, sw, tints.rainTintFilter, baseA)
+            }
+            if (!foreground) {
+                drawSimulatedGlassDrops(sim, sprites, tints, w, h, hScale, alpha)
             }
         }
         TrackMood.COZY_HEARTH -> {
