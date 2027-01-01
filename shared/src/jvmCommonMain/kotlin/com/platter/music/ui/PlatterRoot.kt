@@ -2060,6 +2060,46 @@ fun PlatterRoot(
             resolvedTrackMood = remote.mood
         }
     }
+    val moodCacheVersion by app.repository.moodCacheVersion.collectAsStateWithLifecycle()
+    val queuedMoodSyncIds = remember { mutableSetOf<String>() }
+    LaunchedEffect(isAuthenticated, settings.cloudStatsEnabled, likedTrackIds.size, listeningStats.trackStats.size) {
+        if (!isAuthenticated || !settings.cloudStatsEnabled) return@LaunchedEffect
+        delay(2_500L)
+        val topIds = listeningStats.trackStats.values
+            .sortedByDescending { it.countFor(playStatsPeriod) }
+            .take(50)
+            .map { it.trackId }
+            .filter { !it.startsWith("local_") }
+        val targetIds = (topIds + likedTrackIds.filter { !it.startsWith("local_") }.take(50))
+            .distinct()
+            .take(50)
+        if (targetIds.isEmpty()) return@LaunchedEffect
+        val resolvedMap = runUiCatching { app.repository.resolveTracksByIds(targetIds, targetIds) }.getOrDefault(emptyMap())
+        val candidates = targetIds.mapNotNull { resolvedMap[it] }
+        if (candidates.isEmpty()) return@LaunchedEffect
+        // Phase 1: Hydrate all server-cached AI moods in one zero-Groq-cost batch request.
+        app.repository.batchSyncTrackMoods(candidates, maxAnalyze = 0)
+        // Phase 2: Gently analyze uncached tracks with strict pacing so Groq limits are never hit.
+        val cachedSources = app.repository.snapshotCachedGroqMoodSources()
+        val uncached = candidates.filter { tr ->
+            val src = cachedSources[tr.id]
+            src != "groq" && src != "groq_meta" && queuedMoodSyncIds.add(tr.id)
+        }
+        for (chunk in uncached.chunked(6)) {
+            val res = app.repository.batchSyncTrackMoods(chunk, maxAnalyze = 2) ?: break
+            if (res.rateLimited) break
+            var remaining = res.pendingCount
+            var attempts = 0
+            while (remaining > 0 && attempts < 3) {
+                delay(4_500L)
+                val next = app.repository.batchSyncTrackMoods(chunk, maxAnalyze = 2) ?: return@LaunchedEffect
+                if (next.rateLimited || next.pendingCount >= remaining) return@LaunchedEffect
+                remaining = next.pendingCount
+                attempts++
+            }
+            if (uncached.size > 6) delay(4_500L)
+        }
+    }
     val moodEffectsState = rememberMoodEffectsState(
         enabled = isAuthenticated && settings.moodBackgroundEffectsEnabled && !holidayUiActive,
         targetMood = resolvedTrackMood,
@@ -3005,7 +3045,7 @@ fun PlatterRoot(
                                     scaleY = 1f
                                 },
                             ) {
-                            val topMoods = remember(listeningStats.trackStats, statsTracksById, playStatsPeriod, resolvedTrackMood) {
+                            val topMoods = remember(listeningStats.trackStats, statsTracksById, playStatsPeriod, resolvedTrackMood, moodCacheVersion) {
                                 val cachedMoods = app.repository.snapshotCachedGroqMoods()
                                 val counts = listeningStats.trackStats.mapValues { (_, st) -> st.countFor(playStatsPeriod) }
                                 com.platter.music.domain.model.computeTopMoods(statsTracksById, counts, cachedMoods, limit = 10)
@@ -3443,13 +3483,14 @@ fun PlatterRoot(
                     enabled = needsContentBackdrop,
                     minRecordIntervalMs = 48L,
                     minRecordIntervalMsProvider = {
-                        val isQueueSettled = showQueueSheet && queueOpenFractionState.floatValue >= 0.999f
                         when {
-                            isQueueSettled -> if (playerState.isPlaying) 2_000L else 60_000L
                             isSocialSettled -> if (playerState.isPlaying) 64L else 4_000L
                             isCollectionTabActive && openedArtistId != null && !showListeningRoom && !showWaveTuner && shareChatAttachment == null -> 4_000L
                             showListeningRoom -> if (playerState.isPlaying) 320L else 4_000L
-                            showQueueSheet -> if (playerState.isPlaying) 220L else 4_000L
+                            showQueueSheet -> if (playerState.isPlaying ||
+                                schemeBlendProgress.value < 0.999f ||
+                                bgIntensityState.value in 0.002f..0.998f
+                            ) 64L else 250L
                             playerState.isPlaying ||
                                 pagerState.isScrollInProgress ||
                                 showWaveTuner ||
@@ -3460,9 +3501,6 @@ fun PlatterRoot(
                                 schemeBlendProgress.value < 0.999f -> 64L
                             else -> 4_000L
                         }
-                    },
-                    serveCachedWhenThrottledProvider = {
-                        showQueueSheet && queueOpenFractionState.floatValue >= 0.999f
                     },
                 ),
         ) {
@@ -3596,7 +3634,15 @@ fun PlatterRoot(
                         )
                     }
             }
-            LaunchedEffect(playerState.currentTrack?.id, curAmbientUrl, deckColors.isDark, playerState.recordSwapEpoch) {
+            LaunchedEffect(
+                playerState.currentTrack?.id,
+                curAmbientUrl,
+                deckColors.isDark,
+                playerState.recordSwapEpoch,
+                playerState.coverPrimaryArgb,
+                playerState.coverSecondaryArgb,
+                playerState.coverWhiteness,
+            ) {
                 bgBackdrop.lastRecordNanos = 0L
                 discBackdrop.lastRecordNanos = 0L
                 contentBackdrop.lastRecordNanos = 0L
@@ -4298,10 +4344,18 @@ fun PlatterRoot(
                     is TopStatsOverlayRequest.Moods -> com.platter.music.ui.components.AllMoodStatsSheet(
                         moods = req.moods,
                         period = req.period,
+                        personalTopTrackIds = personalTopTrackIds,
+                        offlineTrackIds = offlineIds,
+                        hapticsEnabled = settings.hapticsEnabled,
                         onPlayTrack = { tr, list ->
                             activeTopStatsRequest = null
                             playStatsTrackList(tr, list, strings.topMoodTitle)
                         },
+                        onLongPressTrack = ::handleLongPressTrack,
+                        onDragTracksToQueueStart = handleDragTracksToQueueStart,
+                        onDragTracksToQueueMove = handleDragTracksToQueueMove,
+                        onDragTracksToQueueEnd = handleDragTracksToQueueEnd,
+                        onDragTracksToQueueCancel = handleDragTracksToQueueCancel,
                         onDismiss = { activeTopStatsRequest = null },
                     )
                 }
@@ -4348,7 +4402,7 @@ fun PlatterRoot(
                 isShuffleEnabled = playerState.isShuffleEnabled,
                 isReverseOrderEnabled = playerState.isReverseOrderEnabled,
                 audioEnergyProvider = energyProvider,
-                coverTint = playerState.coverPrimaryArgb?.let(::Color) ?: colorScheme.primary,
+                coverTint = bgTopColorAnim.value,
                 anchorCapsuleBounds = queueCapsuleBoundsRef.value,
                 onSelectQueueIndex = { index -> app.playbackController.selectQueueIndex(index) },
                 onMoveQueueTrack = { from, to -> app.playbackController.moveQueueTrack(from, to) },

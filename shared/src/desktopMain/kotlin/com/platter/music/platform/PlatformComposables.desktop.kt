@@ -110,6 +110,10 @@ import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.player.FallbackMoodBackdropCanvas
 import com.platter.music.ui.player.MOOD_OVERLAY_AGSL_SHADER
+import com.platter.music.ui.player.RAINDROP_FX_COMPOSE_AGSL_SHADER
+import com.platter.music.ui.player.RaindropFxOptions
+import com.platter.music.ui.player.RaindropFxSimulator
+import com.platter.music.ui.player.bakeRaindropFxNormalPixels
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
@@ -257,6 +261,7 @@ internal object DesktopShaderCache {
     val holidayCrystalVinylEffect: RuntimeEffect? by lazy { compileShader("holiday_crystal_vinyl", HOLIDAY_CRYSTAL_VINYL_AGSL) }
     val holidayDiscFrostEffect: RuntimeEffect? by lazy { compileShader("holiday_disc_frost", HOLIDAY_DISC_FROST_AGSL) }
     val moodBackdropEffect: RuntimeEffect? by lazy { compileShader("mood_backdrop", MOOD_OVERLAY_AGSL_SHADER) }
+    val raindropFxComposeEffect: RuntimeEffect? by lazy { compileShader("raindrop_fx_compose", RAINDROP_FX_COMPOSE_AGSL_SHADER) }
 
     private fun compileShader(name: String, sksl: String): RuntimeEffect? = runCatching {
         RuntimeEffect.makeForShader(sksl)
@@ -2405,6 +2410,283 @@ actual fun PlatformMoodBackdropCanvas(
         }
         scale(scaleX = size.width / sw, scaleY = size.height / sh, pivot = Offset.Zero) {
             drawLayer(moodLayer)
+        }
+    }
+}
+
+actual fun supportsRaindropFxShader(): Boolean =
+    !desktopSoftwareRenderDetected && DesktopShaderCache.raindropFxComposeEffect != null
+
+@Composable
+actual fun PlatformRaindropFxCanvas(
+    simulator: RaindropFxSimulator,
+    frameTickProvider: () -> Int,
+    alphaProvider: () -> Float,
+    stormWeightProvider: () -> Float,
+    flashProvider: () -> Float,
+    primaryColorProvider: () -> Color,
+    modifier: Modifier,
+) {
+    val effect = DesktopShaderCache.raindropFxComposeEffect ?: return
+    if (desktopSoftwareRenderDetected) return
+    val bgBackdrop = LocalGlassBgBackdrop.current
+    val builder = remember(effect) { RuntimeShaderBuilder(effect) }
+    val normalImg = remember {
+        val sz = 128
+        val px = bakeRaindropFxNormalPixels(sz)
+        val bmp = org.jetbrains.skia.Bitmap()
+        val info = org.jetbrains.skia.ImageInfo(sz, sz, org.jetbrains.skia.ColorType.BGRA_8888, org.jetbrains.skia.ColorAlphaType.UNPREMUL)
+        bmp.allocPixels(info)
+        val buf = java.nio.ByteBuffer.allocate(px.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.asIntBuffer().put(px)
+        bmp.installPixels(info, buf.array(), sz * 4)
+        try {
+            org.jetbrains.skia.Image.makeFromBitmap(bmp)
+        } finally {
+            bmp.close()
+        }
+    }
+    val fallbackBgImg = remember {
+        val surf = org.jetbrains.skia.Surface.makeRasterN32Premul(2, 2)
+        try {
+            surf.canvas.clear(org.jetbrains.skia.Color.makeRGB(18, 22, 30))
+            surf.makeImageSnapshot()
+        } finally {
+            surf.close()
+        }
+    }
+    val sizeFilters = remember {
+        Array(8) { bucket ->
+            val scaleB = (0.14f + (bucket / 7f) * 0.86f).coerceIn(0.14f, 1.0f)
+            org.jetbrains.skia.ColorFilter.makeMatrix(
+                org.jetbrains.skia.ColorMatrix(
+                    1f, 0f, 0f, 0f, 0f,
+                    0f, 1f, 0f, 0f, 0f,
+                    0f, 0f, scaleB, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            )
+        }
+    }
+    val eraseFilter = remember {
+        org.jetbrains.skia.ColorFilter.makeMatrix(
+            org.jetbrains.skia.ColorMatrix(
+                1f, 0f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f, 0f,
+                0f, 0f, 1f, 0f, 0f,
+                0f, 0f, 0f, 1.9f, -0.608f,
+            ),
+        )
+    }
+    val drawPaint = remember { SkiaPaint().apply { isAntiAlias = true } }
+    val erasePaint = remember {
+        SkiaPaint().apply {
+            blendMode = org.jetbrains.skia.BlendMode.DST_OUT
+            colorFilter = eraseFilter
+        }
+    }
+    val decayPaint = remember {
+        SkiaPaint().apply {
+            blendMode = org.jetbrains.skia.BlendMode.DST_IN
+            color = org.jetbrains.skia.Color.makeARGB(254, 255, 255, 255)
+        }
+    }
+    val mistAddPaint = remember { SkiaPaint() }
+    val composePaint = remember { SkiaPaint().apply { isAntiAlias = false } }
+    val normalSrc = remember { org.jetbrains.skia.Rect.makeWH(normalImg.width.toFloat(), normalImg.height.toFloat()) }
+
+    val stateRef = remember {
+        object {
+            var simW = 0
+            var simH = 0
+            var mistW = 0
+            var mistH = 0
+            var dropletSurface: org.jetbrains.skia.Surface? = null
+            var raindropSurface: org.jetbrains.skia.Surface? = null
+            var mistSurface: org.jetbrains.skia.Surface? = null
+            var lastResetGen = -1
+            var fadeCounter = 0
+
+            fun disposeSurfaces() {
+                runCatching { dropletSurface?.close() }
+                runCatching { raindropSurface?.close() }
+                runCatching { mistSurface?.close() }
+                dropletSurface = null
+                raindropSurface = null
+                mistSurface = null
+                simW = 0
+                simH = 0
+                mistW = 0
+                mistH = 0
+            }
+
+            fun ensureSurfaces(vw: Float, vh: Float, resetGen: Int) {
+                val targetSimW = (vw * 0.42f).roundToInt().coerceIn(160, 480)
+                val targetSimH = (targetSimW * (vh / vw.coerceAtLeast(1f))).roundToInt().coerceIn(160, 720)
+                val targetMistW = (vw * 0.22f).roundToInt().coerceIn(96, 260)
+                val targetMistH = (targetMistW * (vh / vw.coerceAtLeast(1f))).roundToInt().coerceIn(96, 400)
+                if (dropletSurface == null || simW != targetSimW || simH != targetSimH || lastResetGen != resetGen) {
+                    disposeSurfaces()
+                    simW = targetSimW
+                    simH = targetSimH
+                    mistW = targetMistW
+                    mistH = targetMistH
+                    dropletSurface = org.jetbrains.skia.Surface.makeRasterN32Premul(simW, simH)
+                    raindropSurface = org.jetbrains.skia.Surface.makeRasterN32Premul(simW, simH)
+                    mistSurface = org.jetbrains.skia.Surface.makeRasterN32Premul(mistW, mistH)
+                    dropletSurface?.canvas?.clear(0)
+                    raindropSurface?.canvas?.clear(0)
+                    mistSurface?.canvas?.clear(0)
+                    lastResetGen = resetGen
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            stateRef.disposeSurfaces()
+            runCatching { normalImg.close() }
+            runCatching { fallbackBgImg.close() }
+            sizeFilters.forEach { runCatching { it.close() } }
+            runCatching { eraseFilter.close() }
+            runCatching { drawPaint.close() }
+            runCatching { erasePaint.close() }
+            runCatching { decayPaint.close() }
+            runCatching { mistAddPaint.close() }
+            runCatching { composePaint.close() }
+            runCatching { builder.close() }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        val vis = alphaProvider().coerceIn(0f, 1f)
+        if (vis <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
+
+        stateRef.ensureSurfaces(size.width, size.height, simulator.resetGeneration)
+        val dSurf = stateRef.dropletSurface ?: return@Canvas
+        val rSurf = stateRef.raindropSurface ?: return@Canvas
+        val mSurf = stateRef.mistSurface ?: return@Canvas
+        val dCanvas = dSurf.canvas
+        val rCanvas = rSurf.canvas
+        val mCanvas = mSurf.canvas
+        val sw = stateRef.simW.toFloat()
+        val sh = stateRef.simH.toFloat()
+        val mw = stateRef.mistW.toFloat()
+        val mh = stateRef.mistH.toFloat()
+        val scaleX = sw / simulator.refWidth.coerceAtLeast(1f)
+        val scaleY = sh / simulator.refHeight.coerceAtLeast(1f)
+
+        if (simulator.consumeInitialSeedFlag()) {
+            drawPaint.colorFilter = sizeFilters[1]
+            for (i in 0 until 72) {
+                val h1 = ((i * 73856093) xor 0x5bd1e995) and 0x7fffffff
+                val h2 = ((i * 19349663) xor 0x27d4eb2d) and 0x7fffffff
+                val h3 = ((i * 83492791) xor 0x165667b1) and 0x7fffffff
+                val dx = (h1 % 10000) / 10000f * sw
+                val dy = (h2 % 10000) / 10000f * sh
+                val ds = (10f + (h3 % 10000) / 10000f * 18f) * scaleX
+                dCanvas.drawImageRect(normalImg, normalSrc, org.jetbrains.skia.Rect.makeLTRB(dx - ds * 0.5f, dy - ds * 0.5f, dx + ds * 0.5f, dy + ds * 0.5f), SamplingMode.LINEAR, drawPaint, true)
+            }
+            mCanvas.clear(org.jetbrains.skia.Color.makeARGB(95, 255, 255, 255))
+        }
+
+        stateRef.fadeCounter++
+        if (stateRef.fadeCounter >= 6) {
+            stateRef.fadeCounter = 0
+            dCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(sw, sh), decayPaint)
+        }
+        drawPaint.colorFilter = sizeFilters[0]
+        val emit = simulator.newDropletsCount
+        for (i in 0 until emit) {
+            val dx = simulator.newDropletX[i] * scaleX
+            val dy = simulator.newDropletY[i] * scaleY
+            val rad = simulator.newDropletSize[i] * scaleX * 0.52f
+            dCanvas.drawImageRect(normalImg, normalSrc, org.jetbrains.skia.Rect.makeLTRB(dx - rad, dy - rad, dx + rad, dy + rad), SamplingMode.LINEAR, drawPaint, true)
+        }
+
+        val mistStep = (simulator.mistDelta * 255f).roundToInt().coerceIn(0, 8)
+        if (mistStep > 0) {
+            mistAddPaint.color = org.jetbrains.skia.Color.makeARGB(mistStep, 255, 255, 255)
+            mCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(mw, mh), mistAddPaint)
+        }
+
+        rCanvas.clear(0)
+        val drops = simulator.drops
+        for (i in 0 until drops.size) {
+            val d = drops[i]
+            val rx = d.x * scaleX
+            val ry = d.y * scaleY
+            val halfW = (d.sizeX * scaleX * 0.52f).coerceAtLeast(1.5f)
+            val halfH = (d.sizeY * scaleY * 0.52f).coerceAtLeast(1.5f)
+            val bucket = ((d.sizeX / 96f) * 7f).roundToInt().coerceIn(0, 7)
+            drawPaint.colorFilter = sizeFilters[bucket]
+            rCanvas.drawImageRect(normalImg, normalSrc, org.jetbrains.skia.Rect.makeLTRB(rx - halfW, ry - halfH, rx + halfW, ry + halfH), SamplingMode.LINEAR, drawPaint, true)
+        }
+        drawPaint.colorFilter = null
+
+        var rImg: SkiaImage? = null
+        var dImg: SkiaImage? = null
+        var mImg: SkiaImage? = null
+        var bgShader: SkiaShader? = null
+        var rShader: SkiaShader? = null
+        var dShader: SkiaShader? = null
+        var mShader: SkiaShader? = null
+        var composedShader: SkiaShader? = null
+        try {
+            rImg = rSurf.makeImageSnapshot()
+            // Erase trails in droplets and mist using dynamic raindrop silhouette.
+            dCanvas.drawImage(rImg, 0f, 0f, erasePaint)
+            mCanvas.drawImageRect(rImg, org.jetbrains.skia.Rect.makeWH(sw, sh), org.jetbrains.skia.Rect.makeWH(mw, mh), SamplingMode.LINEAR, erasePaint, true)
+            dImg = dSurf.makeImageSnapshot()
+            mImg = mSurf.makeImageSnapshot()
+
+            val liveBg = (bgBackdrop?.staticBitmap as? SkiaImage)?.takeIf { !it.isClosed && it.width > 1 && it.height > 1 }
+                ?: fallbackBgImg
+            val bgMat = Matrix33.makeScale(size.width / liveBg.width.toFloat(), size.height / liveBg.height.toFloat())
+            bgShader = liveBg.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, bgMat)
+            rShader = rImg.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, null)
+            dShader = dImg.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, null)
+            mShader = mImg.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, null)
+
+            val stormW = stormWeightProvider().coerceIn(0f, 1f)
+            val pri = primaryColorProvider()
+            val hi = lerp(pri, Color.White, 0.72f)
+            val refractBase = RaindropFxOptions.Rain.refractBase + (RaindropFxOptions.Storm.refractBase - RaindropFxOptions.Rain.refractBase) * stormW
+            val refractScale = RaindropFxOptions.Rain.refractScale + (RaindropFxOptions.Storm.refractScale - RaindropFxOptions.Rain.refractScale) * stormW
+            val mistAlpha = RaindropFxOptions.Rain.mistAlpha + (RaindropFxOptions.Storm.mistAlpha - RaindropFxOptions.Rain.mistAlpha) * stormW
+
+            builder.child("u_bg", bgShader)
+            builder.child("u_raindropTex", rShader)
+            builder.child("u_dropletTex", dShader)
+            builder.child("u_mistTex", mShader)
+            builder.uniform("u_res", size.width, size.height)
+            builder.uniform("u_simScale", sw / size.width, sh / size.height)
+            builder.uniform("u_mistScale", mw / size.width, mh / size.height)
+            builder.uniform("u_alpha", vis)
+            builder.uniform("u_refractBase", refractBase)
+            builder.uniform("u_refractScale", refractScale)
+            builder.uniform("u_mistAlpha", mistAlpha)
+            builder.uniform("u_flash", flashProvider().coerceIn(0f, 1f))
+            builder.uniform("u_pri", pri.red, pri.green, pri.blue)
+            builder.uniform("u_hi", hi.red, hi.green, hi.blue)
+            composedShader = builder.makeShader()
+            composePaint.shader = composedShader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height), composePaint)
+            }
+        } finally {
+            composePaint.shader = null
+            runCatching { composedShader?.close() }
+            runCatching { bgShader?.close() }
+            runCatching { rShader?.close() }
+            runCatching { dShader?.close() }
+            runCatching { mShader?.close() }
+            runCatching { rImg?.close() }
+            runCatching { dImg?.close() }
+            runCatching { mImg?.close() }
         }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,8 +43,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -125,6 +128,10 @@ import com.platter.music.ui.theme.liquidGlass
 import com.platter.music.ui.theme.liquidGlassSurface
 import com.platter.music.ui.theme.modalGlassContainerColor
 import java.util.Locale
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import com.platter.music.platform.desktopRightClick
+import com.platter.music.ui.theme.formatDurationMs
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -991,18 +998,29 @@ fun TopMoodSection(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AllMoodStatsSheet(
     moods: List<com.platter.music.domain.model.MoodStatEntry>,
     period: PlayStatsPeriod,
+    personalTopTrackIds: Set<String> = emptySet(),
+    offlineTrackIds: Set<String> = emptySet(),
+    hapticsEnabled: Boolean = true,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onLongPressTrack: ((Track) -> Unit)? = null,
+    onDragTracksToQueueStart: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueMove: ((Offset) -> Unit)? = null,
+    onDragTracksToQueueEnd: ((List<Track>, Offset) -> Unit)? = null,
+    onDragTracksToQueueCancel: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
     val strings = LocalPlatterStrings.current
     val uiActions = LocalPlatformUiActions.current
+    val haptics = LocalHapticFeedback.current
     val listState = rememberLazyListState()
+    val canScrollVertically = listState.canScrollForward || listState.canScrollBackward
     val totalPlays = moods.sumOf { it.plays }
     val totalTracks = moods.sumOf { it.tracks.size }
     val totalAi = moods.sumOf { it.groqTrackCount }
@@ -1011,17 +1029,19 @@ fun AllMoodStatsSheet(
     StatsGlassSheetFrame(
         title = strings.topMoodTitle,
         subtitle = "${strings.statsPeriodFull(period)} · $totalPlays",
-        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isAtTop = { !listState.canScrollBackward },
         isScrollInProgress = { listState.isScrollInProgress },
+        canScrollVertically = { listState.canScrollForward || listState.canScrollBackward },
         onDismiss = onDismiss,
-    ) { _ ->
+    ) { triggerDismiss ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = canScrollVertically,
             flingBehavior = rememberPlatterFlingBehavior(),
             modifier = Modifier
                 .fillMaxSize()
                 .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "mood_method_summary") {
@@ -1050,11 +1070,11 @@ fun AllMoodStatsSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -1074,6 +1094,7 @@ fun AllMoodStatsSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = 2.dp)
                                 .height(6.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = if (deckColors.isDark) 0.10f else 0.30f)),
@@ -1086,57 +1107,133 @@ fun AllMoodStatsSheet(
                                     .background(colorScheme.primary),
                             )
                         }
-                        entry.tracks.take(8).forEach { contrib ->
+                        entry.tracks.take(8).forEachIndexed { idx, contrib ->
+                            val track = contrib.track
+                            val isOffline = offlineTrackIds.contains(track.id)
+                            val isAi = contrib.source == "groq" || contrib.source == "groq_meta"
+                            val releaseYear = track.year?.takeIf { it > 0 }
+                            val durationText = formatDurationMs(track.durationMs)
+                            val playTrackAction = {
+                                triggerDismiss()
+                                onPlayTrack(track, queueList)
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onPlayTrack(contrib.track, queueList) }
-                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .desktopRightClick {
+                                        onLongPressTrack?.let { cb ->
+                                            triggerDismiss()
+                                            cb(track)
+                                        }
+                                    }
+                                    .combinedClickable(
+                                        onClick = playTrackAction,
+                                        onLongClick = onLongPressTrack?.let { cb ->
+                                            {
+                                                if (hapticsEnabled) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                }
+                                                triggerDismiss()
+                                                cb(track)
+                                            }
+                                        },
+                                    )
+                                    .padding(vertical = 4.dp, horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                VerticalTrackIndexLabel(
+                                    indexNumber = idx + 1,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                VinylTrackCover(
+                                    coverUrl = track.coverUrl(200),
+                                    size = 46.dp,
+                                    isPopular = track.isPopular,
+                                    isPersonalTop = personalTopTrackIds.contains(track.id),
+                                    playCount = contrib.plays,
+                                    playStatsPeriod = period,
+                                    showCornerRibbon = false,
+                                    animateEffects = false,
+                                    modifier = Modifier.trackCoverDragToQueue(
+                                        track = track,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onTap = playTrackAction,
+                                        onDragStart = onDragTracksToQueueStart?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                        onDragMove = onDragTracksToQueueMove,
+                                        onDragEnd = onDragTracksToQueueEnd?.let { cb -> { pos -> cb(listOf(track), pos) } },
+                                        onDragCancel = onDragTracksToQueueCancel,
+                                    ),
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = if (releaseYear != null) "$releaseYear · $durationText" else durationText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.5.sp,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                        Icon(
+                                            imageVector = if (isOffline) DownloadedTrayIconVector else Icons.Rounded.Download,
+                                            contentDescription = if (isOffline) strings.downloadedBadgeDesc else strings.notDownloadedDesc,
+                                            tint = if (isOffline) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.34f),
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isAi) colorScheme.primary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.08f),
+                                        ) {
+                                            Text(
+                                                text = strings.moodSourceBadge(contrib.source),
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isAi) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
                                     Text(
-                                        text = contrib.track.title,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        text = track.title,
+                                        fontSize = 14.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (contrib.track.artists.isNotBlank()) {
+                                    if (track.artists.isNotBlank()) {
                                         Text(
-                                            text = contrib.track.artists,
-                                            fontSize = 11.sp,
+                                            text = track.artists,
+                                            fontSize = 12.sp,
+                                            lineHeight = 14.sp,
                                             color = colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (contrib.source == "groq") {
-                                        colorScheme.primary.copy(alpha = 0.20f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.08f)
-                                    },
-                                ) {
-                                    Text(
-                                        text = strings.moodSourceBadge(contrib.source),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (contrib.source == "groq") colorScheme.primary else colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                    )
+                                if (onLongPressTrack != null) {
+                                    IconButton(
+                                        onClick = {
+                                            triggerDismiss()
+                                            onLongPressTrack(track)
+                                        },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = null,
+                                            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
-                                Text(
-                                    text = "${contrib.plays}",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
                             }
                         }
                     }
@@ -1412,15 +1509,21 @@ private fun StatsGlassSheetFrame(
     subtitle: String?,
     isAtTop: () -> Boolean,
     isScrollInProgress: () -> Boolean,
+    canScrollVertically: () -> Boolean = { true },
     onDismiss: () -> Unit,
     content: @Composable (triggerDismiss: () -> Unit) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val deckColors = LocalPlatterDeckColors.current
+    val uiActions = LocalPlatformUiActions.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 80.dp.toPx() }
+    val flingVelThresholdPx = with(density) { 260.dp.toPx() }
+    val minFlingDragPx = with(density) { 8.dp.toPx() }
     val sheetProgress = remember { Animatable(0f) }
     var isDismissing by remember { mutableStateOf(false) }
+    val latestCanScroll by rememberUpdatedState(canScrollVertically)
     val swipeState = rememberVerticalSheetSwipeState(
         isAtTop = isAtTop,
         isScrollInProgress = isScrollInProgress,
@@ -1474,7 +1577,57 @@ private fun StatsGlassSheetFrame(
         Box(
             modifier = Modifier
                 .align(if (isLandscape) Alignment.Center else Alignment.BottomCenter)
-                .nestedScroll(swipeState.nestedScrollConnection),
+                .nestedScroll(swipeState.nestedScrollConnection)
+                .then(
+                    if (!uiActions.isDesktop) {
+                        Modifier.pointerInput(dismissThresholdPx, flingVelThresholdPx) {
+                            val velTracker = VelocityTracker()
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    velTracker.resetTracking()
+                                },
+                                onDragEnd = {
+                                    if (swipeState.dragOffsetY.value > 0f && !swipeState.isDismissing) {
+                                        val vy = velTracker.calculateVelocity().y
+                                        if (swipeState.dragOffsetY.value >= dismissThresholdPx ||
+                                            (vy > flingVelThresholdPx && swipeState.dragOffsetY.value > minFlingDragPx)
+                                        ) {
+                                            swipeState.dismissFromDrag()
+                                        } else {
+                                            scope.launch {
+                                                swipeState.dragOffsetY.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 320f),
+                                                    initialVelocity = vy.coerceAtLeast(0f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    if (swipeState.dragOffsetY.value > 0f && !swipeState.isDismissing) {
+                                        scope.launch {
+                                            swipeState.dragOffsetY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 320f))
+                                        }
+                                    }
+                                },
+                            ) { change, dragAmount ->
+                                if (!latestCanScroll() || swipeState.dragOffsetY.value > 0f) {
+                                    if (dragAmount > 0f || swipeState.dragOffsetY.value > 0f) {
+                                        change.consume()
+                                        velTracker.addPosition(change.uptimeMillis, change.position)
+                                        val next = (swipeState.dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            swipeState.dragOffsetY.snapTo(next)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             val sizeMod = if (isLandscape) {
                 Modifier.fillMaxWidth(0.76f).widthIn(max = 600.dp).fillMaxHeight(sheetFraction)
@@ -1579,12 +1732,14 @@ fun AllTopArtistsSheet(
     StatsGlassSheetFrame(
         title = strings.topArtistsTitle,
         subtitle = subtitle,
-        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isAtTop = { !listState.canScrollBackward },
         isScrollInProgress = { listState.isScrollInProgress },
+        canScrollVertically = { listState.canScrollForward || listState.canScrollBackward },
         onDismiss = onDismiss,
     ) { triggerDismiss ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = listState.canScrollForward || listState.canScrollBackward,
             flingBehavior = rememberPlatterFlingBehavior(),
             modifier = Modifier
                 .fillMaxSize()
@@ -1887,12 +2042,14 @@ fun AllTopTracksSheet(
     StatsGlassSheetFrame(
         title = strings.topTracksTitle,
         subtitle = strings.formatTrackCount(entries.size),
-        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isAtTop = { !listState.canScrollBackward },
         isScrollInProgress = { listState.isScrollInProgress },
+        canScrollVertically = { listState.canScrollForward || listState.canScrollBackward },
         onDismiss = onDismiss,
     ) { triggerDismiss ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = listState.canScrollForward || listState.canScrollBackward,
             flingBehavior = rememberPlatterFlingBehavior(),
             modifier = Modifier
                 .fillMaxSize()
@@ -2048,12 +2205,14 @@ fun AllTopAlbumsSheet(
     StatsGlassSheetFrame(
         title = strings.topAlbumsTitle,
         subtitle = "${strings.statsPeriodFull(period)} · ${entries.size}",
-        isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+        isAtTop = { !listState.canScrollBackward },
         isScrollInProgress = { listState.isScrollInProgress },
+        canScrollVertically = { listState.canScrollForward || listState.canScrollBackward },
         onDismiss = onDismiss,
     ) { triggerDismiss ->
         LazyColumn(
             state = listState,
+            userScrollEnabled = listState.canScrollForward || listState.canScrollBackward,
             flingBehavior = rememberPlatterFlingBehavior(),
             modifier = Modifier
                 .fillMaxSize()

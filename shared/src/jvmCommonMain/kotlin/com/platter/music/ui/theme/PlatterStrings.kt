@@ -1666,7 +1666,7 @@ interface PlatterStrings {
     }
 
     fun moodSourceBadge(source: String): String = when (source) {
-        "groq" -> "AI"
+        "groq", "groq_meta" -> "AI"
         else -> when (effectiveLanguage) {
             AppLanguage.RUSSIAN -> "Авто"
             AppLanguage.UKRAINIAN -> "Авто"

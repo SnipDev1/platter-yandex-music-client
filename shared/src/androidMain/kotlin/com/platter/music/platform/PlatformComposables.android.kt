@@ -147,6 +147,10 @@ import com.platter.music.ui.components.drawFallbackVinylSpindle
 import com.platter.music.ui.components.smoothExp
 import com.platter.music.ui.player.FallbackMoodBackdropCanvas
 import com.platter.music.ui.player.MOOD_OVERLAY_AGSL_SHADER
+import com.platter.music.ui.player.RAINDROP_FX_COMPOSE_AGSL_SHADER
+import com.platter.music.ui.player.RaindropFxOptions
+import com.platter.music.ui.player.RaindropFxSimulator
+import com.platter.music.ui.player.bakeRaindropFxNormalPixels
 import com.platter.music.ui.theme.LIQUID_GLASS_AGSL_SHADER
 import com.platter.music.ui.theme.LiquidGlassBackdrop
 import com.platter.music.ui.theme.LocalGlassBgBackdrop
@@ -2828,6 +2832,300 @@ private fun AgslMoodBackdropCanvas(
         }
         scale(scaleX = size.width / sw, scaleY = size.height / sh, pivot = Offset.Zero) {
             drawLayer(moodLayer)
+        }
+    }
+}
+
+actual fun supportsRaindropFxShader(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+@Composable
+actual fun PlatformRaindropFxCanvas(
+    simulator: RaindropFxSimulator,
+    frameTickProvider: () -> Int,
+    alphaProvider: () -> Float,
+    stormWeightProvider: () -> Float,
+    flashProvider: () -> Float,
+    primaryColorProvider: () -> Color,
+    modifier: Modifier,
+) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        AgslRaindropFxCanvas(
+            simulator = simulator,
+            frameTickProvider = frameTickProvider,
+            alphaProvider = alphaProvider,
+            stormWeightProvider = stormWeightProvider,
+            flashProvider = flashProvider,
+            primaryColorProvider = primaryColorProvider,
+            modifier = modifier,
+        )
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun AgslRaindropFxCanvas(
+    simulator: RaindropFxSimulator,
+    frameTickProvider: () -> Int,
+    alphaProvider: () -> Float,
+    stormWeightProvider: () -> Float,
+    flashProvider: () -> Float,
+    primaryColorProvider: () -> Color,
+    modifier: Modifier,
+) {
+    val bgBackdrop = LocalGlassBgBackdrop.current
+    val shader = remember { RuntimeShader(RAINDROP_FX_COMPOSE_AGSL_SHADER) }
+    val normalBmp = remember {
+        val sz = 128
+        Bitmap.createBitmap(bakeRaindropFxNormalPixels(sz), sz, sz, Bitmap.Config.ARGB_8888)
+    }
+    val fallbackBgBmp = remember {
+        Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.rgb(18, 22, 30))
+        }
+    }
+    // 8 cached ColorMatrixColorFilters scaling the B channel to encode drop size cleanly with zero allocations.
+    val sizeFilters = remember {
+        Array(8) { bucket ->
+            val scaleB = (0.14f + (bucket / 7f) * 0.86f).coerceIn(0.14f, 1.0f)
+            android.graphics.ColorMatrixColorFilter(
+                android.graphics.ColorMatrix(
+                    floatArrayOf(
+                        1f, 0f, 0f, 0f, 0f,
+                        0f, 1f, 0f, 0f, 0f,
+                        0f, 0f, scaleB, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                ),
+            )
+        }
+    }
+    val eraseMatrixFilter = remember {
+        // Tighten alpha threshold so only the inner solid body of falling drops wipes tracks cleanly.
+        android.graphics.ColorMatrixColorFilter(
+            android.graphics.ColorMatrix(
+                floatArrayOf(
+                    1f, 0f, 0f, 0f, 0f,
+                    0f, 1f, 0f, 0f, 0f,
+                    0f, 0f, 1f, 0f, 0f,
+                    0f, 0f, 0f, 1.9f, -155f,
+                ),
+            ),
+        )
+    }
+    val drawPaint = remember { Paint().apply { isFilterBitmap = true; isAntiAlias = true } }
+    val erasePaint = remember {
+        Paint().apply {
+            isFilterBitmap = true
+            blendMode = android.graphics.BlendMode.DST_OUT
+            colorFilter = eraseMatrixFilter
+        }
+    }
+    val decayPaint = remember {
+        Paint().apply {
+            blendMode = android.graphics.BlendMode.DST_IN
+            color = android.graphics.Color.argb(254, 255, 255, 255)
+        }
+    }
+    val mistAddPaint = remember {
+        Paint().apply { blendMode = android.graphics.BlendMode.SRC_OVER }
+    }
+    val composePaint = remember { Paint().apply { isAntiAlias = false } }
+    val dstRect = remember { android.graphics.RectF() }
+    val bgMatrix = remember { android.graphics.Matrix() }
+
+    val stateRef = remember {
+        object {
+            var simW = 0
+            var simH = 0
+            var mistW = 0
+            var mistH = 0
+            var dropletBmp: Bitmap? = null
+            var raindropBmp: Bitmap? = null
+            var mistBmp: Bitmap? = null
+            var dropletCanvas: android.graphics.Canvas? = null
+            var raindropCanvas: android.graphics.Canvas? = null
+            var mistCanvas: android.graphics.Canvas? = null
+            var dropletShader: android.graphics.BitmapShader? = null
+            var raindropShader: android.graphics.BitmapShader? = null
+            var mistShader: android.graphics.BitmapShader? = null
+            var lastBgBmp: Bitmap? = null
+            var lastBgShader: android.graphics.BitmapShader? = null
+            var lastResetGen = -1
+            var fadeCounter = 0
+
+            fun disposeBuffers() {
+                dropletBmp?.let { if (!it.isRecycled) it.recycle() }
+                raindropBmp?.let { if (!it.isRecycled) it.recycle() }
+                mistBmp?.let { if (!it.isRecycled) it.recycle() }
+                dropletBmp = null
+                raindropBmp = null
+                mistBmp = null
+                dropletCanvas = null
+                raindropCanvas = null
+                mistCanvas = null
+                dropletShader = null
+                raindropShader = null
+                mistShader = null
+                simW = 0
+                simH = 0
+                mistW = 0
+                mistH = 0
+            }
+
+            fun ensureBuffers(vw: Float, vh: Float, resetGen: Int) {
+                val targetSimW = (vw * 0.42f).roundToInt().coerceIn(160, 460)
+                val targetSimH = (targetSimW * (vh / vw.coerceAtLeast(1f))).roundToInt().coerceIn(160, 820)
+                val targetMistW = (vw * 0.22f).roundToInt().coerceIn(96, 240)
+                val targetMistH = (targetMistW * (vh / vw.coerceAtLeast(1f))).roundToInt().coerceIn(96, 420)
+                if (dropletBmp == null || simW != targetSimW || simH != targetSimH || lastResetGen != resetGen) {
+                    disposeBuffers()
+                    simW = targetSimW
+                    simH = targetSimH
+                    mistW = targetMistW
+                    mistH = targetMistH
+                    val dBmp = Bitmap.createBitmap(simW, simH, Bitmap.Config.ARGB_8888)
+                    val rBmp = Bitmap.createBitmap(simW, simH, Bitmap.Config.ARGB_8888)
+                    val mBmp = Bitmap.createBitmap(mistW, mistH, Bitmap.Config.ARGB_8888)
+                    dropletBmp = dBmp
+                    raindropBmp = rBmp
+                    mistBmp = mBmp
+                    dropletCanvas = android.graphics.Canvas(dBmp)
+                    raindropCanvas = android.graphics.Canvas(rBmp)
+                    mistCanvas = android.graphics.Canvas(mBmp)
+                    dropletShader = android.graphics.BitmapShader(dBmp, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+                    raindropShader = android.graphics.BitmapShader(rBmp, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+                    mistShader = android.graphics.BitmapShader(mBmp, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+                    lastResetGen = resetGen
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            composePaint.shader = null
+            stateRef.disposeBuffers()
+            if (!normalBmp.isRecycled) normalBmp.recycle()
+            if (!fallbackBgBmp.isRecycled) fallbackBgBmp.recycle()
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickProvider()
+        val vis = alphaProvider().coerceIn(0f, 1f)
+        if (vis <= 0.01f || size.width <= 1f || size.height <= 1f) return@Canvas
+
+        stateRef.ensureBuffers(size.width, size.height, simulator.resetGeneration)
+        val dCanvas = stateRef.dropletCanvas ?: return@Canvas
+        val rCanvas = stateRef.raindropCanvas ?: return@Canvas
+        val mCanvas = stateRef.mistCanvas ?: return@Canvas
+        val rBmp = stateRef.raindropBmp ?: return@Canvas
+        val sw = stateRef.simW.toFloat()
+        val sh = stateRef.simH.toFloat()
+        val mw = stateRef.mistW.toFloat()
+        val mh = stateRef.mistH.toFloat()
+        val scaleX = sw / simulator.refWidth.coerceAtLeast(1f)
+        val scaleY = sh / simulator.refHeight.coerceAtLeast(1f)
+
+        // Pre-seed condensation droplets & light mist immediately on first visible frame.
+        if (simulator.consumeInitialSeedFlag()) {
+            drawPaint.colorFilter = sizeFilters[1]
+            for (i in 0 until 72) {
+                val h1 = ((i * 73856093) xor 0x5bd1e995) and 0x7fffffff
+                val h2 = ((i * 19349663) xor 0x27d4eb2d) and 0x7fffffff
+                val h3 = ((i * 83492791) xor 0x165667b1) and 0x7fffffff
+                val dx = (h1 % 10000) / 10000f * sw
+                val dy = (h2 % 10000) / 10000f * sh
+                val ds = (10f + (h3 % 10000) / 10000f * 18f) * scaleX
+                dstRect.set(dx - ds * 0.5f, dy - ds * 0.5f, dx + ds * 0.5f, dy + ds * 0.5f)
+                dCanvas.drawBitmap(normalBmp, null, dstRect, drawPaint)
+            }
+            mCanvas.drawColor(android.graphics.Color.argb(95, 255, 255, 255))
+        }
+
+        // Pass 1: Stamp newly condensed background micro-droplets + very slow saturation fade.
+        stateRef.fadeCounter++
+        if (stateRef.fadeCounter >= 6) {
+            stateRef.fadeCounter = 0
+            dCanvas.drawRect(0f, 0f, sw, sh, decayPaint)
+        }
+        drawPaint.colorFilter = sizeFilters[0]
+        val emit = simulator.newDropletsCount
+        for (i in 0 until emit) {
+            val dx = simulator.newDropletX[i] * scaleX
+            val dy = simulator.newDropletY[i] * scaleY
+            val rad = simulator.newDropletSize[i] * scaleX * 0.52f
+            dstRect.set(dx - rad, dy - rad, dx + rad, dy + rad)
+            dCanvas.drawBitmap(normalBmp, null, dstRect, drawPaint)
+        }
+
+        // Pass 2: Accumulate mist alpha slowly over the pane.
+        val mistStep = (simulator.mistDelta * 255f).roundToInt().coerceIn(0, 8)
+        if (mistStep > 0) {
+            mistAddPaint.color = android.graphics.Color.argb(mistStep, 255, 255, 255)
+            mCanvas.drawRect(0f, 0f, mw, mh, mistAddPaint)
+        }
+
+        // Pass 3: Render dynamic simulated falling raindrops (normal RG + size bucket in B).
+        rCanvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+        val drops = simulator.drops
+        for (i in 0 until drops.size) {
+            val d = drops[i]
+            val rx = d.x * scaleX
+            val ry = d.y * scaleY
+            val halfW = (d.sizeX * scaleX * 0.52f).coerceAtLeast(1.5f)
+            val halfH = (d.sizeY * scaleY * 0.52f).coerceAtLeast(1.5f)
+            val bucket = ((d.sizeX / 96f) * 7f).roundToInt().coerceIn(0, 7)
+            drawPaint.colorFilter = sizeFilters[bucket]
+            dstRect.set(rx - halfW, ry - halfH, rx + halfW, ry + halfH)
+            rCanvas.drawBitmap(normalBmp, null, dstRect, drawPaint)
+        }
+        drawPaint.colorFilter = null
+
+        // Erase pass (raindrop-fx erase.glsl): wipe clear tracks through micro-droplets & mist behind falling drops.
+        dCanvas.drawBitmap(rBmp, 0f, 0f, erasePaint)
+        dstRect.set(0f, 0f, mw, mh)
+        mCanvas.drawBitmap(rBmp, null, dstRect, erasePaint)
+
+        // Pass 4: Bind live ambient backdrop (`u_bg`) + simulation textures & draw composed refraction shader.
+        val liveBg = (bgBackdrop?.staticBitmap as? Bitmap)?.takeIf { !it.isRecycled && it.width > 1 && it.height > 1 }
+            ?: fallbackBgBmp
+        val bgShader = if (stateRef.lastBgBmp === liveBg && stateRef.lastBgShader != null) {
+            stateRef.lastBgShader!!
+        } else {
+            android.graphics.BitmapShader(liveBg, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).also {
+                stateRef.lastBgBmp = liveBg
+                stateRef.lastBgShader = it
+            }
+        }
+        bgMatrix.setScale(size.width / liveBg.width.toFloat(), size.height / liveBg.height.toFloat())
+        bgShader.setLocalMatrix(bgMatrix)
+
+        val stormW = stormWeightProvider().coerceIn(0f, 1f)
+        val pri = primaryColorProvider()
+        val hi = lerp(pri, Color.White, 0.72f)
+        val refractBase = RaindropFxOptions.Rain.refractBase + (RaindropFxOptions.Storm.refractBase - RaindropFxOptions.Rain.refractBase) * stormW
+        val refractScale = RaindropFxOptions.Rain.refractScale + (RaindropFxOptions.Storm.refractScale - RaindropFxOptions.Rain.refractScale) * stormW
+        val mistAlpha = RaindropFxOptions.Rain.mistAlpha + (RaindropFxOptions.Storm.mistAlpha - RaindropFxOptions.Rain.mistAlpha) * stormW
+
+        shader.setInputShader("u_bg", bgShader)
+        shader.setInputShader("u_raindropTex", stateRef.raindropShader!!)
+        shader.setInputShader("u_dropletTex", stateRef.dropletShader!!)
+        shader.setInputShader("u_mistTex", stateRef.mistShader!!)
+        shader.setFloatUniform("u_res", size.width, size.height)
+        shader.setFloatUniform("u_simScale", sw / size.width, sh / size.height)
+        shader.setFloatUniform("u_mistScale", mw / size.width, mh / size.height)
+        shader.setFloatUniform("u_alpha", vis)
+        shader.setFloatUniform("u_refractBase", refractBase)
+        shader.setFloatUniform("u_refractScale", refractScale)
+        shader.setFloatUniform("u_mistAlpha", mistAlpha)
+        shader.setFloatUniform("u_flash", flashProvider().coerceIn(0f, 1f))
+        shader.setFloatUniform("u_pri", pri.red, pri.green, pri.blue)
+        shader.setFloatUniform("u_hi", hi.red, hi.green, hi.blue)
+        composePaint.shader = shader
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, composePaint)
         }
     }
 }

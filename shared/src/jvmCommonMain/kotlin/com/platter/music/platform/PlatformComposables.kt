@@ -339,6 +339,19 @@ expect fun PlatformMoodBackdropCanvas(
     modifier: Modifier = Modifier,
 )
 
+expect fun supportsRaindropFxShader(): Boolean
+
+@Composable
+expect fun PlatformRaindropFxCanvas(
+    simulator: com.platter.music.ui.player.RaindropFxSimulator,
+    frameTickProvider: () -> Int,
+    alphaProvider: () -> Float,
+    stormWeightProvider: () -> Float,
+    flashProvider: () -> Float,
+    primaryColorProvider: () -> Color,
+    modifier: Modifier = Modifier,
+)
+
 expect fun tracksKeyboardShortcutFocus(): Boolean
 
 enum class DesktopShortcutAction {

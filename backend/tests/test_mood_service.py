@@ -8,8 +8,53 @@ from typing import Any
 import httpx
 
 from app import mood_service
-from app.models import TrackMoodRequest
+from app.models import TrackMoodBatchItem, TrackMoodRequest
 from app.whisper_worker import _GroqKeyPool
+
+
+class _FakeConn:
+    def __init__(self, rows: dict[str, dict[str, Any]], lyrics: dict[str, dict[str, Any]] | None = None) -> None:
+        self.rows = rows
+        self.lyrics = lyrics or {}
+
+    async def fetch(self, query: str, ids: list[str]) -> list[dict[str, Any]]:
+        if "FROM track_moods" in query:
+            return [v for k, v in self.rows.items() if k in ids and v.get("source") in ("groq", "groq_meta")]
+        if "FROM shared_track_lyrics" in query:
+            return [v for k, v in self.lyrics.items() if k in ids]
+        return []
+
+    async def execute(self, query: str, *args: Any) -> None:
+        if "INSERT INTO track_moods" in query:
+            tid, mood, conf, val, aro, src, model, _ts = args
+            self.rows[tid] = {
+                "track_id": tid,
+                "mood": mood,
+                "confidence": conf,
+                "valence": val,
+                "arousal": aro,
+                "source": src,
+                "model": model,
+            }
+
+
+class _FakeAcquireCtx:
+    def __init__(self, conn: _FakeConn) -> None:
+        self._conn = conn
+
+    async def __aenter__(self) -> _FakeConn:
+        return self._conn
+
+    async def __aexit__(self, *args: Any) -> None:
+        return None
+
+
+class _FakePool:
+    def __init__(self, conn: _FakeConn) -> None:
+        self._conn = conn
+
+    def acquire(self) -> _FakeAcquireCtx:
+        return _FakeAcquireCtx(self._conn)
 
 
 class _FakeResponse:
@@ -95,6 +140,97 @@ class MoodServiceTests(unittest.TestCase):
         self.assertIsNone(asyncio.run(mood_service.call_groq_mood(req, "long enough lyrics text for mood analysis test", key_pool=empty_pool)))
         one_pool = _GroqKeyPool(["gsk_test_fake_1"])
         self.assertIsNone(asyncio.run(mood_service.call_groq_mood(req, "too short", key_pool=one_pool)))
+
+    def test_batch_returns_cached_and_respects_max_analyze_and_upgrade(self) -> None:
+        conn = _FakeConn(
+            rows={
+                "101": {
+                    "track_id": "101",
+                    "mood": "golden_hour",
+                    "valence": 0.6,
+                    "arousal": 0.1,
+                    "confidence": 0.9,
+                    "source": "groq",
+                    "model": "openai/gpt-oss-20b",
+                },
+                "102": {
+                    "track_id": "102",
+                    "mood": "city_bokeh",
+                    "valence": 0.2,
+                    "arousal": 0.1,
+                    "confidence": 0.65,
+                    "source": "groq_meta",
+                    "model": "openai/gpt-oss-20b",
+                },
+            },
+            lyrics={
+                "102": {
+                    "track_id": "102",
+                    "is_synced": False,
+                    "lines_json": None,
+                    "full_text": "rain falling down on the cold window crying alone tonight forever",
+                }
+            },
+        )
+        pool = _FakePool(conn)
+        guard = mood_service._GroqBudgetGuard(max_per_minute=5)
+        key_pool = _GroqKeyPool(["gsk_test_fake_1"])
+        fake = _FakeClient([
+            _FakeResponse(
+                200,
+                body={
+                    "choices": [
+                        {"message": {"content": json.dumps({"mood": "melancholic_rain", "valence": -0.7, "arousal": -0.4, "confidence": 0.91})}}
+                    ]
+                },
+            ),
+            _FakeResponse(
+                200,
+                body={
+                    "choices": [
+                        {"message": {"content": json.dumps({"mood": "dark_rage", "valence": -0.8, "arousal": 0.9, "confidence": 0.8})}}
+                    ]
+                },
+            ),
+        ])
+        items = [
+            TrackMoodBatchItem(track_id="101", title="Sun", artists="A"),
+            TrackMoodBatchItem(track_id="102", title="Window", artists="B"),
+            TrackMoodBatchItem(track_id="103", title="Riot", artists="C"),
+            TrackMoodBatchItem(track_id="104", title="Calm", artists="D"),
+        ]
+        # max_analyze=0 returns only cached moods with zero Groq calls
+        r0 = asyncio.run(
+            mood_service.analyze_track_moods_batch(pool, items, max_analyze=0, budget_guard=guard, key_pool=key_pool, http_client=fake)  # type: ignore[arg-type]
+        )
+        self.assertEqual(len(fake.models_called), 0)
+        self.assertEqual({x.track_id for x in r0.results}, {"101", "102"})
+        self.assertEqual(r0.pending_count, 2)
+
+        # max_analyze=2 upgrades 102 (has server lyrics -> groq) and analyzes 103 (meta only -> groq_meta)
+        r1 = asyncio.run(
+            mood_service.analyze_track_moods_batch(pool, items, max_analyze=2, budget_guard=guard, key_pool=key_pool, http_client=fake)  # type: ignore[arg-type]
+        )
+        by_id = {x.track_id: x for x in r1.results}
+        self.assertEqual(by_id["101"].source, "groq")
+        self.assertEqual(by_id["102"].source, "groq")
+        self.assertEqual(by_id["102"].mood, "melancholic_rain")
+        self.assertEqual(by_id["103"].source, "groq_meta")
+        self.assertEqual(by_id["103"].mood, "dark_rage")
+        self.assertEqual(r1.pending_count, 1)
+        self.assertFalse(r1.rate_limited)
+
+    def test_batch_budget_guard_stops_cleanly(self) -> None:
+        conn = _FakeConn(rows={})
+        pool = _FakePool(conn)
+        guard = mood_service._GroqBudgetGuard(max_per_minute=0)
+        items = [TrackMoodBatchItem(track_id="201", title="Test", artists="Artist")]
+        res = asyncio.run(
+            mood_service.analyze_track_moods_batch(pool, items, max_analyze=2, budget_guard=guard, key_pool=_GroqKeyPool(["gsk_fake"]))  # type: ignore[arg-type]
+        )
+        self.assertTrue(res.rate_limited)
+        self.assertEqual(res.pending_count, 1)
+        self.assertEqual(res.results, [])
 
 
 if __name__ == "__main__":

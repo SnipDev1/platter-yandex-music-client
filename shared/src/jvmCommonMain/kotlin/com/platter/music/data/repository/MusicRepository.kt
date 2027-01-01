@@ -132,6 +132,9 @@ class MusicRepository(
     @Volatile private var lastPlaylistPreloadMs: Long = 0L
     private val unavailableLyricsUntilMs = ConcurrentHashMap<String, Long>()
     private val groqMoodCache = ConcurrentHashMap<String, com.platter.music.domain.model.TrackMoodResult>()
+    private val _moodCacheVersion = MutableStateFlow(0)
+    val moodCacheVersion: StateFlow<Int> = _moodCacheVersion.asStateFlow()
+    private val moodPersistMutex = Mutex()
     private var lastPlaylistAddKey: String? = null
     private var lastPlaylistAddMonoNs: Long = 0L
     private val statsAuthMutex = Mutex()
@@ -249,6 +252,28 @@ class MusicRepository(
         }
         initJob = repoScope.launch {
             runCatching { tokenStore.getToken() }
+            runCatching {
+                prefs.loadCachedTrackMoodsJson()?.let { raw ->
+                    val cachedMap = lenientJson.decodeFromString<Map<String, com.platter.music.data.api.TrackMoodResponseDto>>(raw)
+                    var loaded = 0
+                    cachedMap.forEach { (tid, dto) ->
+                        val m = com.platter.music.domain.model.TrackMood.fromId(dto.mood) ?: return@forEach
+                        if (dto.source == "groq" || dto.source == "groq_meta") {
+                            groqMoodCache[tid] = com.platter.music.domain.model.TrackMoodResult(
+                                mood = m,
+                                valence = dto.valence.coerceIn(-1f, 1f),
+                                arousal = dto.arousal.coerceIn(-1f, 1f),
+                                confidence = dto.confidence.coerceIn(0f, 1f),
+                                source = dto.source,
+                            )
+                            loaded++
+                        }
+                    }
+                    if (loaded > 0) {
+                        _moodCacheVersion.value = _moodCacheVersion.value + 1
+                    }
+                }
+            }
             runCatching { dao.observeLikedTrackIds().first().toSet() }
                 .onSuccess { cached ->
                     if (_likedTrackIds.value.isEmpty() && cached.isNotEmpty()) {
@@ -2773,10 +2798,126 @@ class MusicRepository(
         }
     }
 
+    data class BatchMoodSyncResult(
+        val resolvedCount: Int,
+        val pendingCount: Int,
+        val rateLimited: Boolean,
+    )
+
     fun getCachedGroqMood(trackId: String): com.platter.music.domain.model.TrackMoodResult? = groqMoodCache[trackId]
 
     fun snapshotCachedGroqMoods(): Map<String, com.platter.music.domain.model.TrackMood> =
         groqMoodCache.entries.associate { (k, v) -> k to v.mood }
+
+    fun snapshotCachedGroqMoodSources(): Map<String, String> =
+        groqMoodCache.entries.associate { (k, v) -> k to v.source }
+
+    private suspend fun persistGroqMoodCache() {
+        moodPersistMutex.withLock {
+            runCatching {
+                val entries = groqMoodCache.entries.toList().takeLast(1500)
+                val dtoMap = entries.associate { (tid, r) ->
+                    tid to com.platter.music.data.api.TrackMoodResponseDto(
+                        trackId = tid,
+                        mood = r.mood.id,
+                        valence = r.valence,
+                        arousal = r.arousal,
+                        confidence = r.confidence,
+                        source = r.source,
+                    )
+                }
+                prefs.saveCachedTrackMoodsJson(statsApi.json.encodeToString(dtoMap))
+            }
+        }
+    }
+
+    private fun storeAiMoodInCache(trackId: String, result: com.platter.music.domain.model.TrackMoodResult): Boolean {
+        if (result.source != "groq" && result.source != "groq_meta") return false
+        val existing = groqMoodCache[trackId]
+        // Never downgrade a full lyrics-based Groq mood to metadata-only.
+        if (existing?.source == "groq" && result.source == "groq_meta") return false
+        if (existing == result) return false
+        if (groqMoodCache.size > 1500) {
+            val dropKeys = groqMoodCache.keys.take(250)
+            dropKeys.forEach { groqMoodCache.remove(it) }
+        }
+        groqMoodCache[trackId] = result
+        return true
+    }
+
+    suspend fun batchSyncTrackMoods(
+        tracks: List<Track>,
+        maxAnalyze: Int,
+    ): BatchMoodSyncResult? = withContext(Dispatchers.IO) {
+        val candidates = tracks
+            .filter { !it.id.startsWith("local_") }
+            .distinctBy { it.id }
+            .let { list ->
+                if (maxAnalyze > 0) {
+                    list.filter { tr ->
+                        val s = groqMoodCache[tr.id]?.source
+                        s != "groq" && s != "groq_meta"
+                    }
+                } else {
+                    list
+                }
+            }
+            .take(60)
+        if (candidates.isEmpty()) return@withContext BatchMoodSyncResult(0, 0, false)
+        val items = candidates.map { tr ->
+            val snippet = if (maxAnalyze > 0) {
+                runCatching {
+                    val entity = dao.getTrackLyrics(tr.id)
+                    val decoded = entity?.let(offlineManager::decodeCachedLyrics)
+                    decoded?.let(com.platter.music.domain.model.MoodClassifier::extractLyricsSnippet)
+                        ?.take(1200)
+                        ?.ifBlank { null }
+                }.getOrNull()
+            } else {
+                null
+            }
+            com.platter.music.data.api.TrackMoodBatchItemDto(
+                trackId = tr.id,
+                title = tr.title.take(200),
+                artists = tr.artists.take(200),
+                lyricsSnippet = snippet,
+            )
+        }
+        val resp = runCatching {
+            withStatsJwt { jwt, _ ->
+                statsApi.batchTrackMoods(
+                    jwt = jwt,
+                    payload = com.platter.music.data.api.TrackMoodBatchRequestDto(
+                        tracks = items,
+                        maxAnalyze = maxAnalyze.coerceIn(0, 5),
+                    ),
+                )
+            }
+        }.getOrNull() ?: return@withContext null
+        var changed = false
+        for (dto in resp.results) {
+            val mood = com.platter.music.domain.model.TrackMood.fromId(dto.mood) ?: continue
+            val result = com.platter.music.domain.model.TrackMoodResult(
+                mood = mood,
+                valence = dto.valence.coerceIn(-1f, 1f),
+                arousal = dto.arousal.coerceIn(-1f, 1f),
+                confidence = dto.confidence.coerceIn(0f, 1f),
+                source = dto.source,
+            )
+            if (storeAiMoodInCache(dto.trackId, result)) {
+                changed = true
+            }
+        }
+        if (changed) {
+            _moodCacheVersion.value = _moodCacheVersion.value + 1
+            persistGroqMoodCache()
+        }
+        BatchMoodSyncResult(
+            resolvedCount = resp.results.size,
+            pendingCount = resp.pendingCount,
+            rateLimited = resp.rateLimited,
+        )
+    }
 
     suspend fun resolveTrackMood(
         track: Track,
@@ -2789,7 +2930,11 @@ class MusicRepository(
             lyricsSnippet = lyricsSnippet,
             rhythm = rhythm,
         )
-        groqMoodCache[track.id]?.let { return@withContext it }
+        groqMoodCache[track.id]?.let { cached ->
+            if (cached.source == "groq" || lyricsSnippet.length < 30) {
+                return@withContext cached
+            }
+        }
         if (track.id.startsWith("local_")) return@withContext fallback
         val hasDsp = rhythm != null && (rhythm.energy > 0.02f || rhythm.estimatedBpm > 30f)
         val remote = runCatching {
@@ -2819,9 +2964,9 @@ class MusicRepository(
             confidence = remote.confidence.coerceIn(0f, 1f),
             source = remote.source,
         )
-        if (result.source == "groq") {
-            if (groqMoodCache.size > 512) groqMoodCache.clear()
-            groqMoodCache[track.id] = result
+        if (storeAiMoodInCache(track.id, result)) {
+            _moodCacheVersion.value = _moodCacheVersion.value + 1
+            repoScope.launch { persistGroqMoodCache() }
         }
         result
     }

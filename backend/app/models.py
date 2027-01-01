@@ -1261,3 +1261,21 @@ class TrackMoodResponse(BaseModel):
     confidence: float = 0.5
     source: str = "heuristic"
     model: str | None = None
+
+
+class TrackMoodBatchItem(BaseModel):
+    track_id: str = Field(min_length=1, max_length=64)
+    title: str = Field(default="", max_length=200)
+    artists: str = Field(default="", max_length=200)
+    lyrics_snippet: str | None = Field(default=None, max_length=2400)
+
+
+class TrackMoodBatchRequest(BaseModel):
+    tracks: list[TrackMoodBatchItem] = Field(default_factory=list, max_length=60)
+    max_analyze: int = Field(default=2, ge=0, le=5)
+
+
+class TrackMoodBatchResponse(BaseModel):
+    results: list[TrackMoodResponse] = Field(default_factory=list)
+    pending_count: int = 0
+    rate_limited: bool = False

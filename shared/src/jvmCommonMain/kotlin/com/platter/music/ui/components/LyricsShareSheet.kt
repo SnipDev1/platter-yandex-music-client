@@ -443,107 +443,171 @@ internal fun LyricsShareSheet(
                 label = "lyricsShareStep",
             ) { currentStep ->
                 if (currentStep == LyricsShareStep.SELECT) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        LazyColumn(
-                            state = selectScroll,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true),
-                            contentPadding = PaddingValues(top = 6.dp, bottom = 78.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            itemsIndexed(lines, key = { idx, _ -> idx }) { idx, line ->
-                                val isSelected = idx in selectedIndices
-                                val pillBg = if (isSelected) {
-                                    colorScheme.primary.copy(alpha = 0.24f)
-                                } else {
-                                    Color.White.copy(alpha = 0.055f)
-                                }
-                                val pillFg = if (isSelected) {
-                                    Color.White
-                                } else {
-                                    Color.White.copy(alpha = 0.68f)
-                                }
-                                val pillBorder = if (isSelected) {
-                                    BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.82f))
-                                } else {
-                                    BorderStroke(0.7.dp, Color.White.copy(alpha = 0.12f))
-                                }
-                                Surface(
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 4.dp, bottom = 2.dp)
+                            .liquidGlass(
+                                cornerRadius = 24.dp,
+                                isDark = deckColors.isDark,
+                                tint = Color.Transparent,
+                                strong = false,
+                                useContentBackdrop = false,
+                                blurRadius = 10.dp,
+                                refractionThickness = 12.dp,
+                                shapeOverride = RoundedCornerShape(24.dp),
+                            ),
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.White.copy(alpha = 0.045f),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.13f)),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable {
-                                            selectedIndices = toggleLyricLineSelection(selectedIndices, idx)
-                                        },
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = pillBg,
-                                    border = pillBorder,
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
+                                    AsyncImage(
+                                        model = track.coverUrl(200),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.08f)),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = line,
-                                            fontSize = 16.sp,
-                                            lineHeight = 21.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = pillFg,
-                                            modifier = Modifier.weight(1f),
+                                            text = track.title,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        Box(
+                                        if (track.artists.isNotBlank()) {
+                                            Text(
+                                                text = track.artists,
+                                                fontSize = 12.sp,
+                                                color = Color.White.copy(alpha = 0.62f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(0.7.dp)
+                                        .background(Color.White.copy(alpha = 0.09f)),
+                                )
+                                LazyColumn(
+                                    state = selectScroll,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .platterJellyOverscroll(allowStartBounce = uiActions.isDesktop, allowEndBounce = true),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 78.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    itemsIndexed(lines, key = { idx, _ -> idx }) { idx, line ->
+                                        val isSelected = idx in selectedIndices
+                                        val pillBg = if (isSelected) {
+                                            Color.White.copy(alpha = 0.17f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.045f)
+                                        }
+                                        val pillFg = if (isSelected) {
+                                            Color.White
+                                        } else {
+                                            Color.White.copy(alpha = 0.68f)
+                                        }
+                                        val pillBorder = if (isSelected) {
+                                            BorderStroke(1.dp, Color.White.copy(alpha = 0.36f))
+                                        } else {
+                                            BorderStroke(0.7.dp, Color.White.copy(alpha = 0.10f))
+                                        }
+                                        Surface(
                                             modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isSelected) colorScheme.primary else Color.White.copy(alpha = 0.08f))
-                                                .border(
-                                                    0.8.dp,
-                                                    if (isSelected) colorScheme.primary else Color.White.copy(alpha = 0.18f),
-                                                    CircleShape,
-                                                ),
-                                            contentAlignment = Alignment.Center,
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable {
+                                                    selectedIndices = toggleLyricLineSelection(selectedIndices, idx)
+                                                },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = pillBg,
+                                            border = pillBorder,
                                         ) {
-                                            if (isSelected) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    tint = colorScheme.onPrimary,
-                                                    modifier = Modifier.size(14.dp),
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Text(
+                                                    text = line,
+                                                    fontSize = 15.5.sp,
+                                                    lineHeight = 20.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = pillFg,
+                                                    modifier = Modifier.weight(1f),
                                                 )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isSelected) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.06f))
+                                                        .border(
+                                                            0.8.dp,
+                                                            if (isSelected) Color.White else Color.White.copy(alpha = 0.18f),
+                                                            CircleShape,
+                                                        ),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (isSelected) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF14161A),
+                                                            modifier = Modifier.size(14.dp),
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        val canContinue = selectedIndices.isNotEmpty()
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 8.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = canContinue) {
-                                    cardMode = ShareCardMode.LYRICS
-                                    step = LyricsShareStep.PREVIEW
-                                },
-                            shape = CircleShape,
-                            color = if (canContinue) colorScheme.primary.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.12f),
-                            border = BorderStroke(
-                                0.9.dp,
-                                if (canContinue) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
-                            ),
-                            shadowElevation = if (canContinue) 10.dp else 0.dp,
-                        ) {
-                            Text(
-                                text = strings.lyricsShareContinue,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (canContinue) colorScheme.onPrimary else Color.White.copy(alpha = 0.50f),
-                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 11.dp),
-                            )
+                            val canContinue = selectedIndices.isNotEmpty()
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 14.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = canContinue) {
+                                        cardMode = ShareCardMode.LYRICS
+                                        step = LyricsShareStep.PREVIEW
+                                    },
+                                shape = CircleShape,
+                                color = if (canContinue) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(
+                                    0.9.dp,
+                                    if (canContinue) Color.White.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.14f),
+                                ),
+                                shadowElevation = 0.dp,
+                            ) {
+                                Text(
+                                    text = strings.lyricsShareContinue,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (canContinue) Color.White else Color.White.copy(alpha = 0.45f),
+                                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 11.dp),
+                                )
+                            }
                         }
                     }
                 } else {
@@ -622,7 +686,7 @@ internal fun LyricsShareSheet(
                                         .padding(top = 6.dp),
                                     shape = CircleShape,
                                     color = Color(0xDD14161A),
-                                    border = BorderStroke(0.8.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.24f)),
                                 ) {
                                     Text(
                                         text = statusMessage.orEmpty(),
@@ -661,10 +725,10 @@ internal fun LyricsShareSheet(
                                                 .weight(1f)
                                                 .fillMaxHeight()
                                                 .clip(CircleShape)
-                                                .background(if (selected) colorScheme.primary.copy(alpha = 0.28f) else Color.Transparent)
+                                                .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                                                 .then(
                                                     if (selected) {
-                                                        Modifier.border(0.8.dp, colorScheme.primary.copy(alpha = 0.72f), CircleShape)
+                                                        Modifier.border(0.8.dp, Color.White.copy(alpha = 0.32f), CircleShape)
                                                     } else {
                                                         Modifier
                                                     },
@@ -726,7 +790,7 @@ internal fun LyricsShareSheet(
                                 .liquidGlass(
                                     cornerRadius = 20.dp,
                                     isDark = deckColors.isDark,
-                                    tint = colorScheme.primary,
+                                    tint = Color.Transparent,
                                     strong = false,
                                     useContentBackdrop = false,
                                     blurRadius = 10.dp,
@@ -734,7 +798,7 @@ internal fun LyricsShareSheet(
                                     shapeOverride = RoundedCornerShape(20.dp),
                                 ),
                             shape = RoundedCornerShape(20.dp),
-                            color = Color.White.copy(alpha = 0.07f),
+                            color = Color.White.copy(alpha = 0.06f),
                             border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
                         ) {
                             Column(
@@ -756,10 +820,10 @@ internal fun LyricsShareSheet(
                                                 .weight(1f)
                                                 .height(31.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isTabActive) colorScheme.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
+                                                .background(if (isTabActive) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.055f))
                                                 .border(
                                                     0.8.dp,
-                                                    if (isTabActive) colorScheme.primary.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
+                                                    if (isTabActive) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.10f),
                                                     CircleShape,
                                                 )
                                                 .clickable { activeTab = tab }
@@ -770,7 +834,7 @@ internal fun LyricsShareSheet(
                                             Icon(
                                                 imageVector = icon,
                                                 contentDescription = null,
-                                                tint = if (isTabActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                                tint = if (isTabActive) Color.White else colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
@@ -779,7 +843,7 @@ internal fun LyricsShareSheet(
                                                 fontSize = 11.5.sp,
                                                 lineHeight = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (isTabActive) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                                                color = if (isTabActive) Color.White else colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -802,7 +866,7 @@ internal fun LyricsShareSheet(
                                                     .size(38.dp)
                                                     .clip(CircleShape)
                                                     .background(
-                                                        if (bgPreset == BG_CUSTOM_PHOTO) colorScheme.primary.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.10f),
+                                                        if (bgPreset == BG_CUSTOM_PHOTO) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.10f),
                                                     )
                                                     .border(
                                                         if (bgPreset == BG_CUSTOM_PHOTO) 2.2.dp else 1.dp,
@@ -980,10 +1044,10 @@ internal fun LyricsShareSheet(
                                                         .weight(1f)
                                                         .height(32.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (sel) colorScheme.primary.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.06f))
+                                                        .background(if (sel) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.055f))
                                                         .border(
                                                             0.8.dp,
-                                                            if (sel) colorScheme.primary.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
+                                                            if (sel) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.10f),
                                                             CircleShape,
                                                         )
                                                         .clickable { textAlign = align }
@@ -1014,10 +1078,10 @@ internal fun LyricsShareSheet(
                                                     modifier = Modifier
                                                         .size(32.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (sel) colorScheme.primary.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.06f))
+                                                        .background(if (sel) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.055f))
                                                         .border(
                                                             0.8.dp,
-                                                            if (sel) colorScheme.primary.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
+                                                            if (sel) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.10f),
                                                             CircleShape,
                                                         )
                                                         .clickable { fontSize = opt },
@@ -1052,7 +1116,7 @@ internal fun LyricsShareSheet(
                                                     valueRange = 0f..0.72f,
                                                     colors = SliderDefaults.colors(
                                                         thumbColor = Color.White,
-                                                        activeTrackColor = colorScheme.primary,
+                                                        activeTrackColor = Color.White.copy(alpha = 0.85f),
                                                         inactiveTrackColor = Color.White.copy(alpha = 0.18f),
                                                     ),
                                                     modifier = Modifier.weight(1f),
@@ -1110,8 +1174,8 @@ internal fun LyricsShareSheet(
                             ShareActionButton(
                                 icon = Icons.Rounded.Share,
                                 label = strings.lyricsShareSendAction,
-                                containerColor = colorScheme.primary,
-                                contentColor = colorScheme.onPrimary,
+                                containerColor = Color.White.copy(alpha = 0.22f),
+                                contentColor = Color.White,
                                 enabled = !isExporting,
                                 isBusy = isExporting,
                                 onClick = {

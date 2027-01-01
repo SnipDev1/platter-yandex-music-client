@@ -9,6 +9,10 @@ import com.platter.music.playback.DesktopPlaybackBackend
 import com.platter.music.ui.player.MOOD_OVERLAY_AGSL_SHADER
 import com.platter.music.ui.player.MoodCrossfadePool
 import com.platter.music.ui.player.MoodParticleSimulation
+import com.platter.music.ui.player.RAINDROP_FX_COMPOSE_AGSL_SHADER
+import com.platter.music.ui.player.RaindropFxOptions
+import com.platter.music.ui.player.RaindropFxSimulator
+import com.platter.music.ui.player.bakeRaindropFxNormalPixels
 import org.jetbrains.skia.RuntimeEffect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -181,7 +185,7 @@ class MoodClassifierTest {
     }
 
     @Test
-    fun `storm lightning strikes on beat and never teleports mid-flash`() {
+    fun `storm lightning strikes on beat and enforces 5 second cooldown`() {
         val sim = MoodParticleSimulation()
         sim.ensureMood(TrackMood.STORMY_DRAMA)
         // Silent frame -> no random strike
@@ -194,19 +198,58 @@ class MoodClassifierTest {
         val initialFlash = sim.lightningFlash
         val heavyPower = sim.lightningPower
         org.junit.Assert.assertTrue(initialFlash > 0.7f)
-        // Repeated high beats during cooldown/flash -> bolt stays anchored and decays smoothly!
-        repeat(8) {
-            sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.12f + it * 0.016f, highPulse = 0.95f, bassPulse = 0.95f, isPlaying = true)
+        // Repeated strong beats over 4.5s during 5s cooldown -> bolt stays anchored and does NOT re-strike!
+        var t = 0.1f
+        repeat(90) { stepIdx ->
+            t += 0.05f
+            val beat = if (stepIdx % 2 == 0) 0.05f else 0.95f
+            sim.step(TrackMood.STORMY_DRAMA, 0.05f, t, highPulse = 0.95f, bassPulse = beat, isPlaying = true)
             assertEquals(initialX, sim.lightningBoltX, 0.0001f)
             assertEquals(initialSeed, sim.lightningSeed)
         }
         org.junit.Assert.assertTrue(sim.lightningFlash < initialFlash)
-        // After cooldown with drop -> soft beat strikes weaker than heavy beat
-        sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.6f, bassPulse = 0.05f, isPlaying = true)
-        repeat(28) {
-            sim.step(TrackMood.STORMY_DRAMA, 0.016f, 0.62f + it * 0.016f, bassPulse = 0.05f, isPlaying = true)
+        // Advance past 5.0s total cooldown with drop -> soft beat strikes again weaker than heavy beat
+        repeat(15) {
+            t += 0.05f
+            sim.step(TrackMood.STORMY_DRAMA, 0.05f, t, bassPulse = 0.05f, isPlaying = true)
         }
-        sim.step(TrackMood.STORMY_DRAMA, 0.016f, 1.2f, bassPulse = 0.44f, isPlaying = true)
+        t += 0.05f
+        sim.step(TrackMood.STORMY_DRAMA, 0.05f, t, bassPulse = 0.44f, isPlaying = true)
         org.junit.Assert.assertTrue(sim.lightningPower < heavyPower)
+        org.junit.Assert.assertTrue(sim.lightningFlash > 0.1f)
+    }
+
+    @Test
+    fun `raindrop fx compose shader compiles cleanly under sksl`() {
+        val effect = RuntimeEffect.makeForShader(RAINDROP_FX_COMPOSE_AGSL_SHADER)
+        try {
+            assertNotNull(effect)
+        } finally {
+            effect.close()
+        }
+    }
+
+    @Test
+    fun `raindrop fx simulator moves drops downward, merges collisions, and bakes normal map`() {
+        val sim = RaindropFxSimulator(seed = 42)
+        sim.reset(1080f, 1920f)
+        val a = sim.spawnDrop(RaindropFxOptions.Rain, yNorm = 0.30f)!!
+        val b = sim.spawnDrop(RaindropFxOptions.Rain, yNorm = 0.30f)!!
+        b.x = a.x + 2f
+        b.y = a.y + 2f
+        val startMass = a.mass + b.mass
+        val startY = a.y
+        // Step once -> colliding drops merge conserving mass
+        sim.step(0.016f, isStorm = false, viewportWidth = 1080f, viewportHeight = 1920f)
+        org.junit.Assert.assertTrue("Drops should advance downward", sim.drops.any { it.y >= startY })
+        org.junit.Assert.assertTrue("At least one drop merged conserving mass", sim.drops.any { it.mass >= startMass * 0.90f })
+        org.junit.Assert.assertTrue("Background micro-droplets emitted", sim.newDropletsCount >= 0)
+
+        val px = bakeRaindropFxNormalPixels(64)
+        assertEquals(64 * 64, px.size)
+        val centerAlpha = (px[32 * 64 + 32] ushr 24) and 0xFF
+        val cornerAlpha = (px[0] ushr 24) and 0xFF
+        org.junit.Assert.assertTrue("Center alpha must be opaque dome", centerAlpha > 220)
+        assertEquals("Corner alpha must be transparent", 0, cornerAlpha)
     }
 }

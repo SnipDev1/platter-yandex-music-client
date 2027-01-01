@@ -295,6 +295,27 @@ data class TrackMoodResponseDto(
 )
 
 @Serializable
+data class TrackMoodBatchItemDto(
+    @SerialName("track_id") val trackId: String,
+    val title: String = "",
+    val artists: String = "",
+    @SerialName("lyrics_snippet") val lyricsSnippet: String? = null,
+)
+
+@Serializable
+data class TrackMoodBatchRequestDto(
+    val tracks: List<TrackMoodBatchItemDto>,
+    @SerialName("max_analyze") val maxAnalyze: Int = 2,
+)
+
+@Serializable
+data class TrackMoodBatchResponseDto(
+    val results: List<TrackMoodResponseDto> = emptyList(),
+    @SerialName("pending_count") val pendingCount: Int = 0,
+    @SerialName("rate_limited") val rateLimited: Boolean = false,
+)
+
+@Serializable
 data class CloudAlbumStatsDto(
     @SerialName("album_id") val albumId: String,
     val title: String? = null,
@@ -1064,6 +1085,24 @@ class PlatterStatsApi(
             .addPathSegment("tracks")
             .addPathSegment(trackId)
             .addPathSegment("mood")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $jwt")
+            .post(json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        executeAndDecode(req)
+    }
+
+    suspend fun batchTrackMoods(
+        jwt: String,
+        payload: TrackMoodBatchRequestDto,
+    ): TrackMoodBatchResponseDto = withContext(Dispatchers.IO) {
+        val url = normalizedBaseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("v1")
+            .addPathSegment("tracks")
+            .addPathSegment("moods")
+            .addPathSegment("batch")
             .build()
         val req = Request.Builder()
             .url(url)

@@ -415,7 +415,7 @@ fun PlayerQueueIslandOverlay(
                         translationOffsetProvider = { Offset(curLeftPxProvider() - targetLeft, 0f) },
                         backdropMinIntervalMs = run {
                             val settled by remember { derivedStateOf { visibleFracProvider() >= 0.999f } }
-                            if (settled) 2_000L else 50L
+                            if (settled) 96L else 48L
                         },
                         frostReferenceSizeProvider = {
                             Size(maxIslandW, (expandedHeaderHeightPx + fullDrawerHeightPx).coerceAtLeast(expandedHeaderHeightPx))

@@ -11,7 +11,7 @@ import asyncpg
 import httpx
 
 from app.lyrics_service import validate_track_id
-from app.models import TrackMoodRequest, TrackMoodResponse
+from app.models import TrackMoodBatchItem, TrackMoodBatchResponse, TrackMoodRequest, TrackMoodResponse
 from app.whisper_worker import _GroqKeyPool, load_groq_api_keys
 
 log = logging.getLogger("mood-service")
@@ -239,32 +239,83 @@ def parse_mood_llm_json(raw_content: str) -> tuple[str, float, float, float] | N
     return mood, valence, arousal, confidence
 
 
+_SYSTEM_PROMPT_META = (
+    "You are a music mood classifier. Infer the track's dominant atmosphere from its title and artist only.\n"
+    "Choose EXACTLY one mood ID from:\n"
+    "melancholic_rain, golden_hour, euphoric_electric, dark_rage, cosmic_ambient, "
+    "city_bokeh, tender_blossom, stormy_drama, cozy_hearth, mystic_aurora.\n"
+    "Return compact JSON with keys: mood, valence (-1..1), arousal (-1..1), confidence (0..1)."
+)
+
+
+class _GroqBudgetGuard:
+    """In-process sliding-window RPM cap so background batch jobs never exhaust Groq free-tier quotas."""
+
+    def __init__(self, max_per_minute: int = 18) -> None:
+        self._max_per_minute = max_per_minute
+        self._timestamps: list[float] = []
+        self._backoff_until: float = 0.0
+
+    def allow(self, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else now
+        if t < self._backoff_until:
+            return False
+        cutoff = t - 60.0
+        self._timestamps = [ts for ts in self._timestamps if ts > cutoff]
+        if len(self._timestamps) >= self._max_per_minute:
+            return False
+        self._timestamps.append(t)
+        return True
+
+    def mark_rate_limited(self, cooldown_sec: float = 30.0, now: float | None = None) -> None:
+        t = time.monotonic() if now is None else now
+        self._backoff_until = max(self._backoff_until, t + cooldown_sec)
+
+    def reset(self) -> None:
+        self._timestamps.clear()
+        self._backoff_until = 0.0
+
+
+_BATCH_BUDGET = _GroqBudgetGuard(max_per_minute=18)
+
+
 async def call_groq_mood(
     req: TrackMoodRequest,
     lyrics_snippet: str,
     key_pool: _GroqKeyPool | None = None,
     models: tuple[tuple[str, bool], ...] = DEFAULT_MOOD_MODELS,
     http_client: httpx.AsyncClient | None = None,
+    allow_metadata_only: bool = False,
 ) -> tuple[str, float, float, float, str] | None:
     pool = key_pool if key_pool is not None else _KEY_POOL
-    if not pool.keys or len(lyrics_snippet) < 30:
+    has_lyrics = len(lyrics_snippet) >= 30
+    has_meta = bool(req.title.strip() and req.artists.strip())
+    if not pool.keys or (not has_lyrics and not (allow_metadata_only and has_meta)):
         return None
 
-    audio_parts = []
-    if req.bpm and req.bpm > 30:
-        audio_parts.append(f"bpm={req.bpm:.0f}")
-    if req.energy is not None:
-        audio_parts.append(f"energy={req.energy:.2f}")
-    if req.bass_energy is not None:
-        audio_parts.append(f"bass={req.bass_energy:.2f}")
-    if req.dynamism is not None:
-        audio_parts.append(f"dynamism={req.dynamism:.2f}")
-    user_msg = (
-        f"Title: {req.title[:120]}\n"
-        f"Artist: {req.artists[:120]}\n"
-        f"Audio: {', '.join(audio_parts) if audio_parts else 'unknown'}\n"
-        f"Lyrics: {lyrics_snippet}"
-    )
+    if has_lyrics:
+        audio_parts = []
+        if req.bpm and req.bpm > 30:
+            audio_parts.append(f"bpm={req.bpm:.0f}")
+        if req.energy is not None:
+            audio_parts.append(f"energy={req.energy:.2f}")
+        if req.bass_energy is not None:
+            audio_parts.append(f"bass={req.bass_energy:.2f}")
+        if req.dynamism is not None:
+            audio_parts.append(f"dynamism={req.dynamism:.2f}")
+        system_prompt = _SYSTEM_PROMPT
+        user_msg = (
+            f"Title: {req.title[:120]}\n"
+            f"Artist: {req.artists[:120]}\n"
+            f"Audio: {', '.join(audio_parts) if audio_parts else 'unknown'}\n"
+            f"Lyrics: {lyrics_snippet}"
+        )
+    else:
+        system_prompt = _SYSTEM_PROMPT_META
+        user_msg = (
+            f"Title: {req.title[:120]}\n"
+            f"Artist: {req.artists[:120]}"
+        )
 
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=GROQ_MOOD_TIMEOUT_SEC)
@@ -281,7 +332,7 @@ async def call_groq_mood(
                 "temperature": 0,
                 "max_tokens": 160,
                 "messages": [
-                    {"role": "system", "content": _SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_msg},
                 ],
                 "response_format": (
@@ -319,6 +370,7 @@ async def call_groq_mood(
                     except ValueError:
                         delay = 60.0
                     _MODEL_COOLDOWNS[model_id] = time.monotonic() + delay
+                    _BATCH_BUDGET.mark_rate_limited(min(delay, 120.0))
                     log.warning("Groq mood 429 model=%s cooldown=%.0fs; switching model", model_id, delay)
                     break
                 if resp.status_code in (401, 403):
@@ -370,33 +422,28 @@ async def analyze_track_mood(
                     row["lines_json"],
                     row["full_text"],
                 )
+        # Return cached metadata-only AI mood immediately when no lyrics arrived yet to avoid redundant Groq calls.
+        if (
+            cached is not None
+            and cached["mood"] in VALID_MOOD_SET
+            and cached["source"] == "groq_meta"
+            and len(lyrics_snippet) < 30
+        ):
+            return TrackMoodResponse(
+                track_id=tid,
+                mood=cached["mood"],
+                valence=float(cached["valence"]),
+                arousal=float(cached["arousal"]),
+                confidence=float(cached["confidence"]),
+                source="groq_meta",
+                model=cached["model"],
+            )
 
     llm_res = await call_groq_mood(req, lyrics_snippet)
     if llm_res is not None:
         mood, valence, arousal, confidence, model_id = llm_res
         now_ms = int(time.time() * 1000)
-        async with pool.acquire() as conn:
-            await conn.execute(
-                """
-                INSERT INTO track_moods (track_id, mood, confidence, valence, arousal, source, model, updated_at_ms)
-                VALUES ($1, $2, $3, $4, $5, 'groq', $6, $7)
-                ON CONFLICT (track_id) DO UPDATE SET
-                    mood = EXCLUDED.mood,
-                    confidence = EXCLUDED.confidence,
-                    valence = EXCLUDED.valence,
-                    arousal = EXCLUDED.arousal,
-                    source = EXCLUDED.source,
-                    model = EXCLUDED.model,
-                    updated_at_ms = EXCLUDED.updated_at_ms
-                """,
-                tid,
-                mood,
-                confidence,
-                valence,
-                arousal,
-                model_id[:64],
-                now_ms,
-            )
+        await _upsert_track_mood(pool, tid, mood, confidence, valence, arousal, "groq", model_id, now_ms)
         return TrackMoodResponse(
             track_id=tid,
             mood=mood,
@@ -416,4 +463,168 @@ async def analyze_track_mood(
         confidence=confidence,
         source="heuristic",
         model=None,
+    )
+
+
+async def _upsert_track_mood(
+    pool: asyncpg.Pool,
+    tid: str,
+    mood: str,
+    confidence: float,
+    valence: float,
+    arousal: float,
+    source: str,
+    model_id: str,
+    now_ms: int,
+) -> None:
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO track_moods (track_id, mood, confidence, valence, arousal, source, model, updated_at_ms)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (track_id) DO UPDATE SET
+                mood = EXCLUDED.mood,
+                confidence = EXCLUDED.confidence,
+                valence = EXCLUDED.valence,
+                arousal = EXCLUDED.arousal,
+                source = EXCLUDED.source,
+                model = EXCLUDED.model,
+                updated_at_ms = EXCLUDED.updated_at_ms
+            """,
+            tid,
+            mood,
+            confidence,
+            valence,
+            arousal,
+            source[:24],
+            model_id[:64],
+            now_ms,
+        )
+
+
+async def analyze_track_moods_batch(
+    pool: asyncpg.Pool,
+    items: list[TrackMoodBatchItem],
+    max_analyze: int = 2,
+    budget_guard: _GroqBudgetGuard | None = None,
+    key_pool: _GroqKeyPool | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> TrackMoodBatchResponse:
+    clamped_max = max(0, min(5, int(max_analyze)))
+    guard = budget_guard if budget_guard is not None else _BATCH_BUDGET
+    seen: set[str] = set()
+    valid_items: list[tuple[str, TrackMoodBatchItem]] = []
+    for raw_item in items[:60]:
+        try:
+            tid = validate_track_id(raw_item.track_id)
+        except Exception:
+            continue
+        if tid in seen or tid.startswith("local_"):
+            continue
+        seen.add(tid)
+        valid_items.append((tid, raw_item))
+
+    if not valid_items:
+        return TrackMoodBatchResponse(results=[], pending_count=0, rate_limited=False)
+
+    track_ids = [tid for tid, _ in valid_items]
+    cached_rows: dict[str, dict[str, Any]] = {}
+    shared_lyrics_map: dict[str, str] = {}
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT track_id, mood, valence, arousal, confidence, source, model
+            FROM track_moods
+            WHERE track_id = ANY($1::text[]) AND source IN ('groq', 'groq_meta')
+            """,
+            track_ids,
+        )
+        for r in rows:
+            if r["mood"] in VALID_MOOD_SET:
+                cached_rows[str(r["track_id"])] = dict(r)
+        uncached_ids = [tid for tid in track_ids if tid not in cached_rows or cached_rows[tid]["source"] == "groq_meta"]
+        if uncached_ids and clamped_max > 0:
+            lrows = await conn.fetch(
+                "SELECT track_id, is_synced, lines_json, full_text FROM shared_track_lyrics WHERE track_id = ANY($1::text[])",
+                uncached_ids,
+            )
+            for lr in lrows:
+                snippet = _extract_shared_lyrics_snippet(
+                    bool(lr["is_synced"]),
+                    lr["lines_json"],
+                    lr["full_text"],
+                )
+                if len(snippet) >= 30:
+                    shared_lyrics_map[str(lr["track_id"])] = snippet
+
+    results: list[TrackMoodResponse] = []
+    to_analyze: list[tuple[str, TrackMoodBatchItem, str]] = []
+    for tid, item in valid_items:
+        req_snippet = _sanitize_snippet(item.lyrics_snippet)
+        lyrics_snippet = req_snippet if len(req_snippet) >= 30 else shared_lyrics_map.get(tid, "")
+        cached = cached_rows.get(tid)
+        if cached is not None:
+            can_upgrade = cached["source"] == "groq_meta" and len(lyrics_snippet) >= 30 and clamped_max > 0
+            if not can_upgrade:
+                results.append(
+                    TrackMoodResponse(
+                        track_id=tid,
+                        mood=str(cached["mood"]),
+                        valence=float(cached["valence"]),
+                        arousal=float(cached["arousal"]),
+                        confidence=float(cached["confidence"]),
+                        source=str(cached["source"]),
+                        model=cached["model"],
+                    )
+                )
+                continue
+        to_analyze.append((tid, item, lyrics_snippet))
+
+    analyzed = 0
+    rate_limited = False
+    remaining_pending = len(to_analyze)
+    for tid, item, lyrics_snippet in to_analyze:
+        if analyzed >= clamped_max:
+            break
+        if not guard.allow():
+            rate_limited = True
+            break
+        req = TrackMoodRequest(
+            title=item.title,
+            artists=item.artists,
+            lyrics_snippet=lyrics_snippet or None,
+        )
+        llm_res = await call_groq_mood(
+            req,
+            lyrics_snippet,
+            key_pool=key_pool,
+            http_client=http_client,
+            allow_metadata_only=True,
+        )
+        if llm_res is None:
+            # No keys or all models cooled down -> stop gently instead of burning retries.
+            rate_limited = True
+            break
+        mood, valence, arousal, confidence, model_id = llm_res
+        src = "groq" if len(lyrics_snippet) >= 30 else "groq_meta"
+        now_ms = int(time.time() * 1000)
+        await _upsert_track_mood(pool, tid, mood, confidence, valence, arousal, src, model_id, now_ms)
+        results.append(
+            TrackMoodResponse(
+                track_id=tid,
+                mood=mood,
+                valence=valence,
+                arousal=arousal,
+                confidence=confidence,
+                source=src,
+                model=model_id,
+            )
+        )
+        analyzed += 1
+        remaining_pending -= 1
+
+    return TrackMoodBatchResponse(
+        results=results,
+        pending_count=max(0, remaining_pending),
+        rate_limited=rate_limited,
     )

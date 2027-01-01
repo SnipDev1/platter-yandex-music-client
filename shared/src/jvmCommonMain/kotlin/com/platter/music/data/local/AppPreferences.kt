@@ -267,6 +267,14 @@ class AppPreferences(
         deleteBlob(FILE_ARTIST_AVATARS, KEY_ARTIST_AVATARS_JSON)
     }
 
+    fun saveCachedTrackMoodsJson(payloadJson: String) {
+        synchronized(prefsWriteLock) {
+            writeBlob(FILE_TRACK_MOODS, KEY_TRACK_MOODS_JSON, payloadJson)
+        }
+    }
+
+    fun loadCachedTrackMoodsJson(): String? = readBlob(FILE_TRACK_MOODS, KEY_TRACK_MOODS_JSON)
+
     fun getOrCreateDeviceId(): String {
         cachedDeviceId?.let { return it }
         val existing = store.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
@@ -565,5 +573,7 @@ class AppPreferences(
         const val FILE_CLOUD_STATS = "cloud_stats_cache.json"
         const val FILE_ARTIST_AVATARS = "artist_avatars_cache.json"
         const val FILE_RESUME_SNAPSHOT = "playback_resume_cache.json"
+        const val FILE_TRACK_MOODS = "track_moods_cache.json"
+        const val KEY_TRACK_MOODS_JSON = "track_moods_cache_json"
     }
 }

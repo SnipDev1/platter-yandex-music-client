@@ -47,6 +47,8 @@ import com.platter.music.domain.model.TrackMood
 import com.platter.music.playback.AudioRhythmSnapshot
 import com.platter.music.platform.LocalPlatterAnimationsActive
 import com.platter.music.platform.PlatformMoodBackdropCanvas
+import com.platter.music.platform.PlatformRaindropFxCanvas
+import com.platter.music.platform.supportsRaindropFxShader
 import com.platter.music.platform.createArgbImageBitmap
 import kotlin.math.PI
 import kotlin.math.abs
@@ -811,8 +813,8 @@ internal class MoodParticleSimulation(private val maxParticles: Int = 72) {
                     lightningSeed = 911 + slot * 31
                     lightningPower = power
                     lightningFlash = power
-                    lightningCooldown = if (power > 0.78f) 0.24f else 0.40f
-                    nextLightningAt = t + 3.0f
+                    lightningCooldown = 5.0f
+                    nextLightningAt = t + 5.0f
                 }
             }
             TrackMood.TENDER_BLOSSOM -> {
@@ -989,6 +991,7 @@ class MoodEffectsState internal constructor(
     internal val scratchPath: Path,
     internal val primaryColor: () -> Color,
     internal val secondaryColor: () -> Color,
+    internal val raindropFxSimulator: RaindropFxSimulator,
 )
 
 val LocalMoodEffectsState = compositionLocalOf<MoodEffectsState?> { null }
@@ -1021,6 +1024,7 @@ fun rememberMoodEffectsState(
 
     val sprites = remember { buildMoodSpriteAtlas() }
     val pool = remember { MoodCrossfadePool(targetMood) }
+    val raindropFxSimulator = remember { RaindropFxSimulator() }
     val tints = remember { CachedTintFilters() }
     val scratchPath = remember { Path() }
 
@@ -1069,6 +1073,22 @@ fun rememberMoodEffectsState(
                     bassPulse = if (latestIsPlaying) r.bassPulse else 0f,
                     isPlaying = latestIsPlaying,
                 )
+                var rainW = 0f
+                var stormW = 0f
+                for (i in 0 until MoodCrossfadePool.MAX_SLOTS) {
+                    val m = pool.moods[i] ?: continue
+                    val w = pool.normWeights[i]
+                    if (m == TrackMood.MELANCHOLIC_RAIN) rainW += w
+                    if (m == TrackMood.STORMY_DRAMA) stormW += w
+                }
+                if (rainW + stormW > 0.005f) {
+                    raindropFxSimulator.step(
+                        dtSec = dt,
+                        isStorm = stormW > rainW,
+                        viewportWidth = latestRootW(),
+                        viewportHeight = latestRootH(),
+                    )
+                }
 
                 frameTick++
                 val notifyInterval = if (isTransitioning) 16_000_000L else 32_000_000L
@@ -1099,6 +1119,7 @@ fun rememberMoodEffectsState(
             scratchPath = scratchPath,
             primaryColor = { latestPri() },
             secondaryColor = { latestSec() },
+            raindropFxSimulator = raindropFxSimulator,
         )
     }
 }
@@ -1122,6 +1143,48 @@ fun MoodBackdropLayer(modifier: Modifier = Modifier) {
         secondaryColorProvider = state.secondaryColor,
         modifier = modifier,
     )
+
+    if (supportsRaindropFxShader()) {
+        PlatformRaindropFxCanvas(
+            simulator = state.raindropFxSimulator,
+            frameTickProvider = state.frameTick,
+            alphaProvider = {
+                val pool = state.pool
+                var wSum = 0f
+                for (i in 0 until MoodCrossfadePool.MAX_SLOTS) {
+                    val m = pool.moods[i]
+                    if (m == TrackMood.MELANCHOLIC_RAIN || m == TrackMood.STORMY_DRAMA) {
+                        wSum += pool.normWeights[i]
+                    }
+                }
+                state.visibilityAlpha() * wSum.coerceIn(0f, 1f)
+            },
+            stormWeightProvider = {
+                val pool = state.pool
+                var rainW = 0f
+                var stormW = 0f
+                for (i in 0 until MoodCrossfadePool.MAX_SLOTS) {
+                    val m = pool.moods[i]
+                    if (m == TrackMood.MELANCHOLIC_RAIN) rainW += pool.normWeights[i]
+                    if (m == TrackMood.STORMY_DRAMA) stormW += pool.normWeights[i]
+                }
+                val total = rainW + stormW
+                if (total > 0.001f) (stormW / total).coerceIn(0f, 1f) else 0f
+            },
+            flashProvider = {
+                val pool = state.pool
+                var flash = 0f
+                for (i in 0 until MoodCrossfadePool.MAX_SLOTS) {
+                    if (pool.moods[i] == TrackMood.STORMY_DRAMA) {
+                        flash = maxOf(flash, pool.sims[i].lightningFlash)
+                    }
+                }
+                flash.coerceIn(0f, 1f)
+            },
+            primaryColorProvider = state.primaryColor,
+            modifier = modifier,
+        )
+    }
 
     Canvas(modifier = modifier) {
         @Suppress("UNUSED_VARIABLE")
@@ -1470,7 +1533,7 @@ internal fun DrawScope.drawMoodParticles(
                 val sw = (2.6f + 3.4f * d) * hScale
                 drawFeatheredStreak(sprites.rainStreak, x, y, dx, len, sw, tints.rainTintFilter, baseA)
             }
-            if (!foreground) {
+            if (!foreground && !supportsRaindropFxShader()) {
                 drawSimulatedGlassDrops(sim, sprites, tints, w, h, hScale, alpha)
             }
         }
@@ -1638,7 +1701,7 @@ internal fun DrawScope.drawMoodParticles(
                 val sw = (2.8f + 3.6f * d) * hScale
                 drawFeatheredStreak(sprites.rainStreak, x, y, -len * 0.34f, len, sw, tints.rainTintFilter, baseA)
             }
-            if (!foreground) {
+            if (!foreground && !supportsRaindropFxShader()) {
                 drawSimulatedGlassDrops(sim, sprites, tints, w, h, hScale, alpha)
             }
         }
